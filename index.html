@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#66ccff" />
-  <meta name="app-version" content="v1.146.0" />
+  <meta name="app-version" content="v1.147.0" />
   <!-- ★ v1.111.0 口令门 + 禁止收录：置于所有资源之前，未通过时正文不渲染（避免闪现） -->
   <meta name="robots" content="noindex,nofollow,noarchive" />
   <script src="static/js/gate.js"></script>
@@ -52,6 +52,12 @@
     <div class="card live-clock-card" data-reveal>
       <div id="liveClock" class="live-clock"></div>
     </div>
+
+    <!-- ★ v1.147.0 起床打卡顶部提示条（倒计时中 / 未打卡 / 午睡取消；页面内布局，不发系统通知） -->
+    <div id="wakeBanner" class="wake-banner" style="display:none"></div>
+
+    <!-- ★ v1.147.0 起床打卡卡：已确认起床 → 倒计时 → 已下床（可逆、多端同步） -->
+    <div class="card wake-card" id="wakeCard" data-reveal></div>
 
     <!-- 规则部时间表：现在该做什么 + 一键正计时（数据与副站 schedule.html 同源） -->
     <div class="card" data-reveal>
@@ -190,6 +196,7 @@
   <script src="static/js/rec-edit.js"></script>
   <script src="static/js/home.js"></script>
   <script src="static/js/violation.js"></script>
+  <script src="static/js/wake-check.js"></script>
   <script>
     // ★ Service Worker 注册（此前全站从未注册，离线缓存形同虚设——本次修复）
     if ("serviceWorker" in navigator) {

@@ -7,7 +7,7 @@ window.APP_CONFIG = {
   /* ⭐ 应用版本号（每次代码改动必须升级，前端会自动检测版本变化并清空旧缓存）
    *    命名规则：v主版本.次版本.补丁（如 v1.0.5）
    *    主版本=大改版 / 次版本=新功能 / 补丁=bug修复 */
-  APP_VERSION: "v1.146.0",
+  APP_VERSION: "v1.147.0",
 
   /* ---------------------------------------------------------------
    *  Supabase 三端同步配置
@@ -212,7 +212,12 @@ window.APP_CONFIG = {
       subs: [
         { key: "long_sleep", label: "长睡觉", color: "#2563eb", def: true },
         { key: "nap",        label: "小憩",   color: "#3b82f6" },
-        { key: "noon_rest",  label: "午休",   color: "#60a5fa" }
+        { key: "noon_rest",  label: "午休",   color: "#60a5fa" },
+        /* ★ v1.147.0（用户 2026-11-29 指定）：起床确认 → 下床打卡的间隔记录。
+         *   source = "wake_check"，起止 = T0(已确认起床) → T1(已下床)，
+         *   只在 T1 落下时才写这条记录；撤销下床走 Store.deleteTimeRecord() 标准出口。
+         *   ⚠️ 用全新 key，不与任何既有二级重名（catMeta 按 key 全局扫会串）。 */
+        { key: "wake_gap",   label: "起床间隔", color: "#93c5fd" }
       ]
     }
   ],
@@ -228,5 +233,24 @@ window.APP_CONFIG = {
   /* 任务与时间记录联动（任务计时→专注时长累计/完成状态更新）。
    * 必须保持 true：设为 false 时任务页「开始/完成」只改一半状态（曾导致任务永远卡在
    * 计时中、专注时长恒为 0）。不要随意关闭。 */
-  TASKS_LINK_TO_TIME_RECORDS: true
+  TASKS_LINK_TO_TIME_RECORDS: true,
+
+  /* =====================================================================
+   * ★ v1.147.0 起床打卡（用户 2026-11-29 指定）——所有阈值/开关集中此处，改数字即可。
+   *   流程：主页按钮「已确认起床」→ 倒计时 →「已下床」→ 记录 T0→T1 间隔。
+   *   规则源 = 11.15 时间表起床段 note（此处只放机器判定参数，原文仍在 schedule-data.js）。
+   * ⚠️ 可逆可调：enabled=false 一键关掉整块（UI 隐藏、不写任何数据）；阈值改这里不用翻代码。
+   * ⚠️ 不自动记违规：autoViolation 恒 false —— 违规目前「手动记录、只展示提醒」，
+   *    绝不接 violation.js 的 viol- 前缀（那会触发 2 天惩罚期，与本功能无关）。 */
+  WAKE_CHECK: {
+    enabled: true,               // 总开关：false = 卡片隐藏、按钮无副作用
+    countdownMin: 15,            // 倒计时总时长（分钟）；沿用现有 UI.buzz/beep，不新增提醒机制
+    vibrateAtMin: 10,            // 第 N 分钟短提醒（一次性守卫；仅当前页可见时触发）
+    normalMaxMin: 15,            // 间隔 ≤ 此值 = 正常，不提醒违规
+    noNapOverMin: 25,            // 间隔 > 此值 = 取消当日午睡（时间轴红标 + 顶部提示条）
+    offBedDeadline: "10:00",     // 下床时刻 > 此点 = 取消当日午睡（与上一条独立、任一命中）
+    showFrom: "07:00",           // 卡片显示窗口起点
+    showTo: "11:00",             // 窗口终点；过后卡片收起，顶部留一行「今日未打卡 · 补记」
+    autoViolation: false         // 恒 false：违规手动登记、仅展示，不写 viol- 行
+  }
 };

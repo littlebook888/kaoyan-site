@@ -3430,6 +3430,63 @@ body.drawer-open select {
   .sch-hero-range { margin-left: 0; flex-basis: 100%; }
 }
 
+/* ===================================================================
+ * ★ v1.147.0 起床打卡（首页）：确认起床 → 倒计时 → 下床 → 间隔记录
+ *   颜色域：起床属「预备/作息」，用洛天依蓝，不占学习绿（#10b981）。
+ * =================================================================== */
+.wake-banner {
+  margin: 0 0 12px; padding: 10px 14px; border-radius: 12px;
+  background: #e0f2fe; border: 1px solid #7dd3fc; color: #075985;
+  font-size: 13px; font-weight: 800; line-height: 1.55; cursor: pointer;
+}
+.wake-card h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wake-card .wk-sub { font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.wk-body { margin-top: 12px; }
+.wk-hint { font-size: 12.5px; color: var(--ink-3); line-height: 1.65; margin: 0 0 12px; }
+.wk-btn {
+  display: block; width: 100%; max-width: 340px; margin: 0 auto;
+  padding: 14px 18px; font-size: 16px; font-weight: 900;
+  border-radius: 14px; cursor: pointer; border: none;
+  background: linear-gradient(135deg, #66ccff, #3399ee); color: #fff;
+  box-shadow: 0 4px 14px rgba(51, 153, 238, 0.28);
+}
+.wk-btn:active { transform: scale(0.98); }
+.wk-btn-bed { background: linear-gradient(135deg, #38bdf8, #0284c7); }
+.wk-btn-undo { display: inline-block; width: auto; max-width: none; margin: 10px 6px 0 0; padding: 8px 14px; font-size: 12.5px; }
+.wk-btn-row { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.wk-running { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.wk-run-label { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.wk-running b {
+  font-size: 34px; font-weight: 900; color: #0284c7;
+  font-variant-numeric: tabular-nums; letter-spacing: 1px;
+}
+.wk-run-sub { font-size: 12px; color: var(--ink-3); }
+.wk-prog { margin: 10px auto 0; max-width: 340px; height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.wk-prog i { display: block; height: 100%; background: linear-gradient(90deg, #66ccff, #0284c7); border-radius: 999px; transition: width 1s linear; }
+.wk-done { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 14px; font-weight: 700; color: var(--ink-2); }
+.wk-done .wk-arrow { color: var(--ink-3); }
+.wk-done .wk-gap { margin-left: auto; font-size: 18px; font-weight: 900; color: #0284c7; }
+.wk-ok { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #dcfce7; border: 1px solid #86efac; color: #166534; font-size: 13px; font-weight: 700; }
+.wk-warn { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; font-size: 13px; font-weight: 700; line-height: 1.6; }
+.wk-nap-off { margin-top: 8px; padding: 9px 12px; border-radius: 10px; background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; font-size: 13px; font-weight: 800; line-height: 1.6; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wk-nap-on { margin-top: 8px; font-size: 12.5px; font-weight: 700; color: #166534; }
+.wk-mini { margin-left: auto; font-size: 11.5px; font-weight: 800; color: #991b1b; background: #fff; border: 1px solid #fca5a5; border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.wk-backfill { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 10px; }
+.wk-backfill summary { cursor: pointer; font-size: 12.5px; font-weight: 800; color: var(--ink-3); list-style: none; user-select: none; }
+.wk-backfill summary::-webkit-details-marker { display: none; }
+.wk-backfill summary::before { content: "▸"; margin-right: 6px; }
+.wk-backfill[open] summary::before { content: "▾"; }
+.wk-bf-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.wk-bf-row label { font-size: 12px; font-weight: 700; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+.wk-bf-row input { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 8px; background: #fff; color: var(--ink-1); }
+.wk-bf-save { width: auto; max-width: none; padding: 8px 16px; font-size: 13px; }
+/* 时间轴午休段「今日已取消」红标：只加标记，不改时间表数据 */
+.sch-row.wk-nap-cancelled { background: #fef2f2; box-shadow: inset 0 0 0 1.5px #fca5a5; opacity: 1; filter: none; }
+.wk-nap-badge {
+  font-size: 10px; font-weight: 900; color: #fff; background: #dc2626;
+  padding: 2px 7px; border-radius: 999px; flex: none; margin-left: auto;
+}
+
 /* 休息状态横幅（仅计时器页；绿调提示「休息中」与收心预警约定） */
 .break-hint {
   display: flex;

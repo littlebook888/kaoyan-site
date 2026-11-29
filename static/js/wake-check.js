@@ -1,0 +1,444 @@
+/* =====================================================================
+ *  wake-check.js —— 起床确认 → 倒计时 → 下床打卡（v1.147.0）
+ *  ---------------------------------------------------------------
+ *  用户 2026-11-29 需求：主页「已确认起床」（已确认不再入睡）→ 15min 倒计时 →「已下床」，
+ *    · T0=按下「已确认起床」时刻，T1=按下「已下床」时刻，间隔写入 time_records
+ *      （category=sleep / sub_category=wake_gap / source=wake_check）；
+ *    · ≤ normalMaxMin 正常；> normalMaxMin 提示登记违规（**手动**，不进惩罚期）；
+ *    · 间隔 > noNapOverMin 或下床时刻 > offBedDeadline → 取消当日午睡
+ *      （时间轴午休段红标 + 顶部提示条，不改时间表数据本身）；
+ *    · 全程可逆：两按钮 toggle，撤销走 Store.deleteTimeRecord / deleteEventRow 标准出口。
+ *
+ *  数据落点（复用 call.js 的 tm- 模板，不新表）：
+ *    · events 表 `wake-<学习日>` 行 = 权威源（跨端），note 用可读 key=value 串；
+ *    · LS `kaoyan:wake_state` = 快缓存；开页 LS 命中直出，否则回查 events；
+ *    · subscribeEvents 回调以云端为准（_writing 抑制自激）。
+ *
+ *  ⚠️ 三条硬约束（踩过的坑，别删注释）：
+ *    1. 违规标记绝不写 `viol-` 前缀：violation.js 只认 viol-，写进去会触发 2 天惩罚期。
+ *       本功能的违规只在 wake 行里存 `viol=1`，卡片内展示提醒，手动登记/撤销。
+ *    2. 状态按**学习日**一天一行，隔天 bizDateStr 变了自然读不到 → 不结转、不假违规。
+ *       忘按下床不会挂着：页面隐藏不弹提醒，回前台只在合理窗口补判一次。
+ *    3. 提醒沿用现有 UI.buzz()/UI.beep()（用户明确「暂不做更多提醒机制」）；
+ *       10min / 结束各一次性守卫并持久化，多端不重复响。
+ * ===================================================================== */
+(function () {
+  "use strict";
+  const C = window.APP_CONFIG || {};
+  const CFG = Object.assign({
+    enabled: true, countdownMin: 15, vibrateAtMin: 10, normalMaxMin: 15,
+    noNapOverMin: 25, offBedDeadline: "10:00", showFrom: "07:00", showTo: "11:00",
+    autoViolation: false
+  }, C.WAKE_CHECK || {});
+
+  const LS_KEY = "kaoyan:wake_state";
+  const EV_PREFIX = "wake-";
+  const EV_TITLE = "wake-check";
+  const GAP_ID_PREFIX = "wakegap-";
+  const GAP_SOURCE = "wake_check";
+  let _writing = false;
+  let _tick = null;
+
+  /* ---------- 基础工具 ---------- */
+  function cfgOn() { return CFG.enabled !== false; }
+  function bizKey(d) {
+    if (window.Blocks && typeof window.Blocks.bizDateStr === "function")
+      return window.Blocks.bizDateStr(d || new Date());
+    const x = d || new Date();
+    return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  }
+  function toMin(t) { const p = String(t || "").split(":").map(Number); return (p[0] || 0) * 60 + (p[1] || 0); }
+  function nowMin() {
+    if (window.Blocks && typeof window.Blocks.secOfDay === "function")
+      return Math.floor(window.Blocks.secOfDay(new Date()) / 60);
+    const d = new Date(); return d.getHours() * 60 + d.getMinutes();
+  }
+  function minOfTs(ts) { return toMin(new Date(ts).toTimeString().slice(0, 5)); }
+  function rowId(k) { return EV_PREFIX + (k || bizKey()); }
+  function gapRecId(k) { return GAP_ID_PREFIX + (k || bizKey()); }
+  function dur(sec) {
+    if (window.UI && typeof window.UI.fmtDur === "function") return window.UI.fmtDur(sec);
+    const s = Math.max(0, Math.round(sec || 0));
+    return s < 60 ? s + "秒" : Math.floor(s / 60) + "分";
+  }
+  function hm(ts) { return new Date(ts).toTimeString().slice(0, 5); }
+  function alert(msg, ms) { try { if (window.UI) window.UI.showAlert(msg, ms || 3200); } catch (e) {} }
+
+  /* ---------- 状态编解码（可读串，人直接在云端看也认得） ----------
+   * t0 / t1 = epoch ms；viol = 手动违规标记；noNap = 取消午睡（自动 + 手动恢复）；
+   * napRestored = 手动恢复午睡；buzz/rang = 提醒一次性守卫；backfill = 补记标记。 */
+  function empty(k) {
+    return { date: k || bizKey(), t0: 0, t1: 0, viol: 0, noNap: 0,
+      napRestored: 0, buzz: 0, rang: 0, backfill: 0 };
+  }
+  function encode(s) {
+    return ["t0=" + (s.t0 || 0), "t1=" + (s.t1 || 0), "viol=" + (s.viol ? 1 : 0),
+      "noNap=" + (s.noNap ? 1 : 0), "napRestored=" + (s.napRestored ? 1 : 0),
+      "buzz=" + (s.buzz ? 1 : 0), "rang=" + (s.rang ? 1 : 0),
+      "backfill=" + (s.backfill ? 1 : 0)].join(",");
+  }
+  function decode(k, note) {
+    const s = empty(k);
+    String(note || "").split(",").forEach(function (kv) {
+      const p = kv.split("="); if (p.length !== 2) return;
+      const v = p[1];
+      if (p[0] === "t0" || p[0] === "t1") s[p[0]] = Number(v) || 0;
+      else s[p[0]] = v === "1" ? 1 : 0;
+    });
+    return s;
+  }
+  function sane(s) {
+    const k = bizKey();
+    if (!s || s.date !== k) return empty(k);
+    s.t0 = Number(s.t0) || 0; s.t1 = Number(s.t1) || 0;
+    if (s.t0 && s.t0 > Date.now() + 60000) s.t0 = 0;      // 未来时刻 = 脏数据，忽略
+    if (s.t1 && s.t1 < s.t0) s.t1 = 0;                     // 倒挂 = 脏数据，忽略
+    return s;
+  }
+  function readLS() {
+    try {
+      const o = JSON.parse(localStorage.getItem(LS_KEY) || "null");
+      return o && o.date === bizKey() ? sane(o) : null;
+    } catch (e) { return null; }
+  }
+  function writeLS(s) { try { localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch (e) {} }
+  function fromEvents() {
+    if (!window.Store || typeof window.Store.getEvents !== "function") return null;
+    const k = bizKey();
+    const row = (window.Store.getEvents() || []).filter(function (e) { return e && e.id === rowId(k); })[0];
+    return row ? decode(k, row.note) : null;
+  }
+  function state() {
+    const local = readLS();
+    if (local) return local;
+    const remote = fromEvents();
+    const s = remote || empty();
+    writeLS(s);
+    return s;
+  }
+  function writeEvents(s) {
+    if (!window.Store || typeof window.Store.setEvents !== "function" || typeof window.Store.getEvents !== "function") return;
+    const id = rowId(s.date), note = encode(s);
+    const arr = (window.Store.getEvents() || []).filter(function (e) { return e && e.id; });
+    const i = arr.findIndex(function (e) { return e.id === id; });
+    const row = { id: id, user_id: C.USER_ID || "", date: s.date, title: EV_TITLE, note: note };
+    if (i >= 0) { if (String(arr[i].note || "") === note) return; arr[i] = row; }
+    else arr.push(row);
+    _writing = true;
+    try { window.Store.setEvents(arr); } finally { setTimeout(function () { _writing = false; }, 0); }
+  }
+  function commit(s, msg) {
+    const next = sane(s);
+    writeLS(next); writeEvents(next); render();
+    if (msg) alert(msg);
+    return next;
+  }
+  function applyRemote() {
+    if (_writing) return;
+    const remote = fromEvents();
+    if (!remote) return;
+    const cur = state();
+    if (encode(cur) === encode(remote)) return;
+    writeLS(remote); render();
+  }
+
+  /* ---------- 间隔判定（单一出口，护栏可读） ---------- */
+  function gapSec(s) { return s && s.t0 && s.t1 ? Math.max(0, Math.round((s.t1 - s.t0) / 1000)) : 0; }
+  function verdict(s) {
+    if (!s.t0) return { phase: "idle" };
+    const gap = gapSec(s);
+    if (!s.t1) return { phase: "waiting", gap: gap };
+    const gapMin = gap / 60;
+    const overTime = minOfTs(s.t1) > toMin(CFG.offBedDeadline);
+    return {
+      phase: "done", gap: gap, gapMin: gapMin,
+      normal: gapMin <= CFG.normalMaxMin,
+      needViol: !CFG.autoViolation && gapMin > CFG.normalMaxMin,
+      noNapByGap: gapMin > CFG.noNapOverMin,
+      noNapByTime: overTime,
+      noNap: !!s.noNap || gapMin > CFG.noNapOverMin || overTime
+    };
+  }
+  function noNapActive() {
+    if (!cfgOn()) return false;
+    const v = verdict(state());
+    return !!(v.noNap && !state().napRestored);
+  }
+
+  /* ---------- 时间记录写入 / 撤销 ---------- */
+  function upsertGapRecord(s) {
+    if (!window.Store || typeof window.Store.addTimeRecord !== "function") return;
+    if (!s.t0 || !s.t1) return;
+    const id = gapRecId(s.date);
+    const exist = (window.Store.getTimeRecords ? window.Store.getTimeRecords() : []).filter(function (r) { return r && r.id === id; })[0];
+    if (exist) { window.Store.updateTimeRecord(id, {
+      started_at: new Date(s.t0).toISOString(), ended_at: new Date(s.t1).toISOString(),
+      duration_sec: gapSec(s)
+    }); return; }
+    window.Store.addTimeRecord({
+      id: id, user_id: C.USER_ID || "", category: "sleep", sub_category: "wake_gap",
+      started_at: new Date(s.t0).toISOString(), ended_at: new Date(s.t1).toISOString(),
+      duration_sec: gapSec(s), label: "起床间隔", source: GAP_SOURCE,
+      note: s.backfill ? "起床间隔（补记）" : "", tags: []
+    });
+  }
+  function removeGapRecord(k) {
+    if (!window.Store || typeof window.Store.deleteTimeRecord !== "function") return;
+    const id = gapRecId(k);
+    const exist = (window.Store.getTimeRecords ? window.Store.getTimeRecords() : []).filter(function (r) { return r && r.id === id; })[0];
+    if (exist) window.Store.deleteTimeRecord(id);
+  }
+
+  /* ---------- 提醒（沿用现有 UI.buzz / UI.beep，一次性守卫持久化） ---------- */
+  function fireBuzz(s) {
+    if (s.buzz || !s.t0 || s.t1) return s;
+    if (document.visibilityState === "visible") { try { if (window.UI) window.UI.buzz(); } catch (e) {} }
+    s.buzz = 1; return s;
+  }
+  function fireRing(s) {
+    if (s.rang || !s.t0 || s.t1) return s;
+    if (document.visibilityState === "visible") {
+      try { if (window.UI) { window.UI.beep(3); window.UI.buzz(); } } catch (e) {}
+    }
+    s.rang = 1; return s;
+  }
+  function checkReminders(force) {
+    const s = state();
+    if (!s.t0 || s.t1) return;
+    const elapsedMin = (Date.now() - s.t0) / 60000;
+    let next = s, changed = false;
+    const inWindow = elapsedMin >= CFG.vibrateAtMin - 0.2 && elapsedMin <= CFG.countdownMin + 3;
+    if (!s.buzz && elapsedMin >= CFG.vibrateAtMin && (force || inWindow)) { next = fireBuzz(next); changed = true; }
+    if (!s.rang && elapsedMin >= CFG.countdownMin && (force || inWindow)) { next = fireRing(next); changed = true; }
+    if (changed) { writeLS(next); writeEvents(next); render(); }
+  }
+
+  /* ---------- 按钮动作 ---------- */
+  function confirmWake(ts, backfill) {
+    const s = state();
+    if (s.t0) { // toggle：撤销整日打卡 —— 删行不写空壳，否则云端留一条 note 全 0 的脏行
+      removeGapRecord(s.date);
+      if (window.Store && typeof window.Store.deleteEventRow === "function")
+        window.Store.deleteEventRow(rowId(s.date));
+      try { localStorage.removeItem(LS_KEY); } catch (e) {}
+      alert("已撤销今日起床打卡 ✅");
+      render();
+      return empty(s.date);
+    }
+    const t = Number(ts) || Date.now();
+    const next = Object.assign(empty(s.date), { t0: Math.min(t, Date.now()), backfill: backfill ? 1 : 0 });
+    alert(backfill ? "已补记「确认起床」，倒计时按补记时刻起算" : "已确认起床，15 分钟倒计时开始 ⏱");
+    return commit(next);
+  }
+  function offBed(ts, backfill) {
+    const s = state();
+    if (!s.t0) { alert("请先按「已确认起床」"); return s; }
+    if (s.t1) { // toggle：撤销下床，回到等待态
+      removeGapRecord(s.date);
+      const next = Object.assign({}, s, { t1: 0, viol: 0, noNap: 0, napRestored: 0 });
+      alert("已撤销「已下床」，可重新打卡");
+      return commit(next);
+    }
+    const t = Number(ts) || Date.now();
+    const next = Object.assign({}, s, { t1: Math.max(s.t0, Math.min(t, Date.now())), backfill: backfill || s.backfill });
+    upsertGapRecord(next);
+    const v = verdict(next);
+    let msg = "已下床，起床间隔 " + dur(v.gap);
+    if (v.normal) msg += " · 正常 ✅";
+    else msg += " · 超过 " + CFG.normalMaxMin + " 分钟，建议登记违规（仅提醒）";
+    if (v.noNap) msg += " · 当日午睡已取消";
+    alert(msg, 4600);
+    return commit(next);
+  }
+  function toggleViol() {
+    const s = state(); if (!s.t1) return s;
+    const next = Object.assign({}, s, { viol: s.viol ? 0 : 1 });
+    alert(next.viol ? "已登记 1 次违规（仅本卡展示，不触发惩罚期）" : "已撤销违规登记");
+    return commit(next);
+  }
+  function toggleNap() {
+    const s = state();
+    const next = Object.assign({}, s, { napRestored: s.napRestored ? 0 : 1 });
+    alert(next.napRestored ? "已手动恢复今日午睡（红标撤销）" : "已恢复「取消午睡」标记");
+    return commit(next);
+  }
+
+  /* ---------- 渲染 ---------- */
+  function cardHtml(s) {
+    const v = verdict(s), m = nowMin();
+    const inWindow = m >= toMin(CFG.showFrom) && m < toMin(CFG.showTo);
+    const head = '<h2><span class="hico" data-icon="sunrise"></span>起床打卡 <small class="wk-sub">已确认不再入睡 → 15min 内下床</small></h2>';
+
+    if (!s.t0) {
+      return head + '<div class="wk-body">' +
+        '<div class="wk-hint">按下的同时开始倒计时。第 ' + CFG.vibrateAtMin + ' 分钟短提醒，' + CFG.countdownMin + ' 分钟结束提醒（沿用现有提醒，不做新机制）。</div>' +
+        '<button type="button" class="btn wk-btn wk-btn-confirm" data-wk="confirm">已确认起床</button>' +
+        '</div>' + backfillForm();
+    }
+    if (!s.t1) {
+      const elapsed = Math.max(0, Date.now() - s.t0);
+      const left = Math.max(0, CFG.countdownMin * 60000 - elapsed);
+      const pct = Math.min(100, Math.round(elapsed / (CFG.countdownMin * 60000) * 100));
+      return head + '<div class="wk-body">' +
+        '<div class="wk-running"><span class="wk-run-label">距倒计时结束</span><b id="wkLeft">' + fmtClock(left) + '</b>' +
+        '<span class="wk-run-sub">已确认 ' + hm(s.t0) + '</span></div>' +
+        '<div class="wk-prog"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="wk-hint">已过 ' + dur(Math.floor(elapsed / 1000)) + ' · ' +
+          (elapsed >= CFG.countdownMin * 60000 ? '倒计时已结束，请尽快下床并打卡' : '目标 ' + CFG.countdownMin + ' 分钟内下床') + '</div>' +
+        '<button type="button" class="btn wk-btn wk-btn-bed" data-wk="bed">已下床</button>' +
+        '<button type="button" class="btn ghost wk-btn-undo" data-wk="undo">撤销今日打卡</button>' +
+        '</div>';
+    }
+    const nap = noNapActive();
+    const violTip = v.normal
+      ? '<div class="wk-ok">✅ 间隔 ' + dur(v.gap) + ' · 正常（≤ ' + CFG.normalMaxMin + ' 分钟）</div>'
+      : '<div class="wk-warn">⚠️ 间隔 ' + dur(v.gap) + ' · 超过 ' + CFG.normalMaxMin + ' 分钟' +
+        (v.needViol
+          ? ' · ' + (s.viol ? '<b>已登记 1 次违规</b>（仅展示，不进惩罚期）' : '<b>建议登记违规</b>（手动、仅提醒）')
+          : '') + '</div>';
+    const napTip = nap
+      ? '<div class="wk-nap-off">🚫 今日午睡已取消（' +
+          (v.noNapByGap ? '间隔超 ' + CFG.noNapOverMin + ' 分钟' : '') +
+          (v.noNapByGap && v.noNapByTime ? ' / ' : '') +
+          (v.noNapByTime ? '下床超过 ' + CFG.offBedDeadline : '') + '）' +
+          '<button type="button" class="wk-mini" data-wk="nap">恢复午睡</button></div>'
+      : '<div class="wk-nap-on">🌤 今日午睡正常</div>';
+    return head + '<div class="wk-body">' +
+      '<div class="wk-done"><span>已确认 ' + hm(s.t0) + '</span><span class="wk-arrow">→</span><span>已下床 ' + hm(s.t1) + '</span><b class="wk-gap">' + dur(v.gap) + '</b></div>' +
+      violTip + napTip +
+      '<div class="wk-btn-row">' +
+        (v.needViol ? '<button type="button" class="btn ghost wk-btn-undo" data-wk="viol">' + (s.viol ? '撤销违规登记' : '登记违规（1 次）') + '</button>' : '') +
+        '<button type="button" class="btn ghost wk-btn-undo" data-wk="bed">撤销下床</button>' +
+        '<button type="button" class="btn ghost wk-btn-undo" data-wk="undo">撤销今日打卡</button>' +
+      '</div></div>';
+  }
+  function backfillForm() {
+    return '<details class="wk-backfill"><summary>忘了及时打卡？点此补记</summary>' +
+      '<div class="wk-bf-row"><label>确认起床 <input type="time" id="wkBfT0" value="' + CFG.showFrom + '" /></label>' +
+      '<label>已下床 <input type="time" id="wkBfT1" value="' + CFG.showFrom + '" /></label></div>' +
+      '<div class="wk-hint">补记按所填时刻落间隔记录；不自动记违规。也可只补「确认起床」再按「已下床」。</div>' +
+      '<button type="button" class="btn ghost wk-bf-save" data-wk="backfill">保存补记</button></details>';
+  }
+  function fmtClock(ms) {
+    const total = Math.ceil(ms / 1000), m = Math.floor(total / 60), s = total % 60;
+    return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+  }
+  function render() {
+    if (!cfgOn()) return;
+    const card = document.getElementById("wakeCard");
+    if (card) {
+      const s = state();
+      card.innerHTML = cardHtml(s);
+      if (window.Icon) window.Icon.inject(card);
+    }
+    renderBanner();
+    decorateTimeline();
+  }
+  function renderBanner() {
+    const bar = document.getElementById("wakeBanner");
+    if (!bar) return;
+    if (!cfgOn()) { bar.style.display = "none"; return; }
+    const s = state(), m = nowMin(), inWindow = m >= toMin(CFG.showFrom) && m < toMin(CFG.showTo);
+    let text = "";
+    if (s.t0 && !s.t1) text = "起床倒计时进行中 · 已确认 " + hm(s.t0) + " · 别忘了按「已下床」";
+    else if (!s.t0 && !inWindow) text = "今日未打卡 · 点此补记起床";
+    else if (s.t1 && noNapActive()) text = "⚠️ 今日午睡已取消（起床间隔超限 / 下床超时）";
+    if (text) { bar.textContent = text; bar.style.display = "block"; }
+    else bar.style.display = "none";
+  }
+  /* 时间轴午休段红标：不改 schedule-data.js 的数据，只给对应 DOM 行加标记。
+   * home-schedule.js 在 renderFull 末尾调用本函数；renderFull 只在时段切换时重渲，
+   * 所以红标不会每秒被冲掉（v1.145 的坑）。 */
+  function decorateTimeline() {
+    const box = document.getElementById("homeSchedule");
+    if (!box) return;
+    const off = noNapActive();
+    box.querySelectorAll(".sch-row").forEach(function (row) {
+      const t = row.querySelector(".sch-row-time");
+      if (!t || !/13:00\s*~\s*14:30/.test(t.textContent || "")) return;
+      row.classList.toggle("wk-nap-cancelled", off);
+      let badge = row.querySelector(".wk-nap-badge");
+      if (off && !badge) {
+        badge = document.createElement("span");
+        badge.className = "wk-nap-badge";
+        badge.textContent = "今日已取消";
+        const name = row.querySelector(".sch-row-name") || row;
+        name.appendChild(badge);
+      } else if (!off && badge) badge.remove();
+    });
+  }
+
+  /* ---------- 事件委托（挂在 document 上一次，卡片重渲不失效） ---------- */
+  function onClick(e) {
+    const b = e.target.closest && e.target.closest("[data-wk]");
+    if (!b || !cfgOn()) return;
+    const act = b.getAttribute("data-wk");
+    if (act === "confirm") confirmWake();
+    else if (act === "bed") offBed();
+    else if (act === "undo") confirmWake();
+    else if (act === "viol") toggleViol();
+    else if (act === "nap") toggleNap();
+    else if (act === "backfill") {
+      const t0 = document.getElementById("wkBfT0"), t1 = document.getElementById("wkBfT1");
+      if (!t0 || !t1) return;
+      const s = state();
+      if (s.t0 && s.t1) { alert("今日已打卡，如需修改请先「撤销今日打卡」"); return; }
+      const today = bizKey();
+      const ms0 = new Date(today + "T" + t0.value + ":00+08:00").getTime();
+      const ms1 = new Date(today + "T" + t1.value + ":00+08:00").getTime();
+      if (!ms0 || !ms1 || ms1 < ms0) { alert("补记时刻无效，请确认「已下床」不早于「确认起床」"); return; }
+      if (s.t0) offBed(ms1, true);
+      else { confirmWake(ms0, true); offBed(ms1, true); }
+    }
+  }
+
+  /* ---------- 启动 ---------- */
+  function init() {
+    if (!cfgOn()) {
+      const card = document.getElementById("wakeCard"), bar = document.getElementById("wakeBanner");
+      if (card) card.style.display = "none";
+      if (bar) bar.style.display = "none";
+      return;
+    }
+    render();
+    if (window.Store && window.Store.subscribeEvents) window.Store.subscribeEvents(applyRemote);
+    document.addEventListener("click", onClick);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") { render(); checkReminders(true); }
+    });
+    _tick = setInterval(function () {
+      const s = state();
+      if (s.t0 && !s.t1) {
+        const left = document.getElementById("wkLeft");
+        if (left) left.textContent = fmtClock(Math.max(0, CFG.countdownMin * 60000 - (Date.now() - s.t0)));
+        checkReminders(false);
+      }
+      if (bizKey() !== s.date) render();   // 学习日翻篇 → 清掉旧卡
+    }, 1000);
+  }
+
+  window.WAKE_CHECK = {
+    get: function () { return state(); },
+    verdict: function () { return verdict(state()); },
+    noNapActive: noNapActive,
+    decorateTimeline: decorateTimeline,
+    confirmWake: confirmWake,
+    offBed: offBed,
+    toggleViol: toggleViol,
+    toggleNap: toggleNap,
+    rowId: function () { return rowId(bizKey()); },
+    gapRecId: function () { return gapRecId(bizKey()); },
+    config: function () { return Object.assign({}, CFG); },
+    /* 测试注入（护栏用）：重置状态 + 清 LS/events 行 + 删间隔记录。 */
+    _reset: function () {
+      const s = state();
+      removeGapRecord(s.date);
+      if (window.Store && typeof window.Store.deleteEventRow === "function") window.Store.deleteEventRow(rowId(s.date));
+      try { localStorage.removeItem(LS_KEY); } catch (e) {}
+      render();
+    }
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();

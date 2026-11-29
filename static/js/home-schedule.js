@@ -303,6 +303,10 @@
 
     box.innerHTML = hero + `<div class="sch-list">${rows}</div>` + rules + more;
     if (window.Icon) window.Icon.inject(box);
+    /* ★ v1.147.0：午睡取消红标（只读 window 出口，不改本模块任何局部变量）。
+     *   ⚠️ 调用必须放在 innerHTML 之后——早于它会被整表 innerHTML 冲掉（v1.145 变量坑的同类）。
+     *   ⚠️ 只给 DOM 打 class/badge，绝不改 schedule-data.js 的时间表数据本身。 */
+    try { if (window.WAKE_CHECK && typeof window.WAKE_CHECK.decorateTimeline === "function") window.WAKE_CHECK.decorateTimeline(); } catch (e) {}
   }
 
   /* ---------- 1 秒走针：只更新文本 / 进度，时段切换才整体重渲 ---------- */
