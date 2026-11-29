@@ -547,6 +547,19 @@
     seek.addEventListener("pointerup", () => { delete seek.dataset.dragging; });
     seek.addEventListener("pointercancel", () => { delete seek.dataset.dragging; });
   }
+  /* ★ v1.149.0：解锁成功后统一把提示文案改回"播放中"并移除临时按钮。
+   *   旧实现只把 musicNeedsTouch 置 false，fh-text 永远停在"轻触屏幕"——
+   *   用户点了、音乐其实响了，却看到提示没变，以为没成功（多端反馈"音乐放不出来"）。 */
+  function markMusicPlaying() {
+    musicNeedsTouch = false;
+    const hint = document.getElementById("focusModeHint");
+    if (hint) {
+      const fhText = hint.querySelector(".fh-text");
+      if (fhText) fhText.textContent = "🎵 音乐播放中 · 正在进入自习状态…";
+      const tb = hint.querySelector(".fh-unlock-btn");
+      if (tb) tb.remove();
+    }
+  }
   function playFocusMusic() {
     // 受静音/图书馆模式控制
     if (window.UI && (window.UI.isMuted() || window.UI.isLibrary())) {
@@ -556,6 +569,8 @@
       if (!focusMusicAudio) {
         focusMusicAudio = new Audio("assets/study_start.mp3");
         focusMusicAudio.loop = false;
+        /* 解锁成功后校正提示（真开始播放才改文字，避免仍被拦截时误报"播放中"）。 */
+        focusMusicAudio.addEventListener("playing", markMusicPlaying);
       }
       focusMusicAudio.volume = musicVolume;
       focusMusicAudio.currentTime = 0;
@@ -564,22 +579,37 @@
       const p = focusMusicAudio.play();
       if (p && p.catch) {
         p.catch(() => {
-          // ★ 手机浏览器常拦截自动播放：改为"首次触屏/点击"时再播放（一次性）
+          /* ★ 手机浏览器常拦截自动播放（NotAllowedError，手势被页面跳转消耗）。
+           *   给一个明确的「点此播放」按钮 + 保留轻触兜底，且解锁成功后改文案。 */
           musicNeedsTouch = true;
           const hint = document.getElementById("focusModeHint");
           if (hint) {
             const fhText = hint.querySelector(".fh-text");
-            if (fhText) fhText.textContent = "🎵 轻触屏幕任意处，开始播放音乐";
+            if (fhText) fhText.textContent = "🎵 自动播放被拦截，请点下方按钮播放音乐";
+            if (!hint.querySelector(".fh-unlock-btn")) {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "btn sm focus-ready-btn fh-unlock-btn";
+              btn.textContent = "▶ 点此播放启动音乐";
+              const ready = hint.querySelector("#focusReadyBtn");
+              if (ready && ready.parentNode) ready.parentNode.insertBefore(btn, ready);
+              else hint.appendChild(btn);
+              btn.addEventListener("click", () => {
+                const silent = !!(window.UI && (window.UI.isMuted() || window.UI.isLibrary()));
+                if (focusMusicAudio && !silent) {
+                  focusMusicAudio.play().then(markMusicPlaying).catch(() => {});
+                }
+              });
+            }
           }
           const unlock = () => {
             document.removeEventListener("touchstart", unlock);
             document.removeEventListener("click", unlock);
-            musicNeedsTouch = false;
             /* v1.22.2：补播前先看静音状态——否则"静音下轻触屏幕解锁"会把音乐放出来，
              * 用户看到的就是"按了静音音乐反而响了"。 */
             const silent = !!(window.UI && (window.UI.isMuted() || window.UI.isLibrary()));
             if (focusMusicAudio && musicWanted && !silent) {
-              focusMusicAudio.play().catch(() => {});
+              focusMusicAudio.play().then(markMusicPlaying).catch(() => {});
             }
           };
           document.addEventListener("touchstart", unlock, { passive: true });
@@ -2307,9 +2337,13 @@
         if (!focusMusicAudio.paused) pauseFocusMusic();
         return;
       }
-      // 解除静音：只在"本轮本来就该有音乐"且非手动暂停时续播（不打断用户的手动暂停）
-      if (musicWanted && !musicManualPause && focusMusicAudio.paused && !musicNeedsTouch &&
-          at && at.status === "running") {
+      /* ★ v1.149.0：音乐播放改为各客户端本地独立，不随网络同步的会话状态联动。
+       *   旧逻辑用 `at && at.status === "running"`（at 来自 Store.subscribeActiveTimer，
+       *   会被其他设备/标签的 Broadcast/Postgres Changes 改写）作续播条件——
+       *   结果一台设备解除静音或开始计时，其他端若恰好 musicWanted=true 就跟着响。
+       *   现在只认本机意图 musicWanted（本页显式放过音乐）且本机音频 paused，
+       *   不再读任何跨端会话字段：一处播放不会带动别端。 */
+      if (musicWanted && !musicManualPause && focusMusicAudio.paused && !musicNeedsTouch) {
         resumeFocusMusic();
       }
     };

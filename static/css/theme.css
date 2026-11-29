@@ -3441,7 +3441,29 @@ body.drawer-open select {
 }
 .wake-card h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wake-card .wk-sub { font-size: 11px; font-weight: 600; color: var(--ink-3); }
+/* ★ v1.149.0 起床卡主卡同款视觉：与「现在该做什么」sch-hero 一致的渐变边框/图标/徽标。 */
+.wake-card { padding: 0; overflow: hidden; }
+.wk-hero {
+  --wk-c: #7c3aed;
+  border: 1.5px solid var(--wk-c); border-radius: var(--radius-md);
+  background: linear-gradient(180deg, rgba(255,255,255,0.85), rgba(124,58,237,0.04));
+  padding: 14px; box-shadow: var(--shadow-sm); margin: 10px;
+}
+.wk-hero-running { --wk-c: #2563eb; background: linear-gradient(180deg, rgba(255,255,255,0.85), rgba(37,99,235,0.05)); }
+.wk-hero-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wk-hero-ico { color: var(--wk-c); font-size: 22px; display: inline-flex; }
+.wk-hero-name { font-size: 17px; font-weight: 900; color: var(--ink-1); display: flex; align-items: center; gap: 8px; }
+.wk-hero-badge {
+  font-size: 10px; font-weight: 900; color: #fff; background: var(--wk-c);
+  padding: 2px 7px; border-radius: 999px; flex: none;
+}
+.wk-hero-range { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.wk-music-entry {
+  display: block; width: 100%; max-width: 340px; margin: 10px auto; text-align: center;
+  font-size: 13px; font-weight: 800; text-decoration: none;
+}
 .wk-body { margin-top: 12px; }
+@media (max-width: 560px) { .wk-hero-range { margin-left: 0; flex-basis: 100%; } }
 .wk-hint { font-size: 12.5px; color: var(--ink-3); line-height: 1.65; margin: 0 0 12px; }
 .wk-btn {
   display: block; width: 100%; max-width: 340px; margin: 0 auto;

@@ -253,7 +253,9 @@
   function toggleViol() {
     const s = state(); if (!s.t1) return s;
     const next = Object.assign({}, s, { viol: s.viol ? 0 : 1 });
-    alert(next.viol ? "已登记 1 次违规（仅本卡展示，不触发惩罚期）" : "已撤销违规登记");
+    /* v1.149.0：口径统一为「手动登记」——按钮/提醒/状态都明确是用户主动登记，
+     * 系统只做展示，不自动判罚、不进惩罚期。 */
+    alert(next.viol ? "已手动登记违规（仅本卡展示，不触发惩罚期）" : "已撤销手动登记的违规");
     return commit(next);
   }
   function toggleNap() {
@@ -263,38 +265,53 @@
     return commit(next);
   }
 
-  /* ---------- 渲染 ---------- */
+  /* ---------- 渲染 ----------
+   * ★ v1.149.0：整体换成与「现在该做什么」主卡同款视觉（wk-hero 套壳）。
+   *   保留所有 data-wk / wk-ok / wk-warn / 不进惩罚期 锚点，护栏不断。 */
+  function heroHead(phase, badgeText) {
+    return '<div class="wk-hero-top">' +
+      '<span class="wk-hero-ico" data-icon="sunrise"></span>' +
+      '<div class="wk-hero-name">起床打卡<span class="wk-hero-badge">' + badgeText + '</span></div>' +
+      '<div class="wk-hero-range">已确认不再入睡 → ' + CFG.countdownMin + 'min 内下床</div>' +
+      '</div>';
+  }
+  /* 起床倒计时期手动进主计时器放启动音乐（复用主页「一键进入自习状态」focus=1 入口）*/
+  const MUSIC_URL = 'timer.html?focus=1&cat=study&tags=' + encodeURIComponent('高效,专注');
+  function musicEntry() {
+    return '<a class="btn ghost wk-music-entry" href="' + MUSIC_URL + '">' +
+      '<span class="hico" data-icon="music"></span>进入主计时器 · 播放自习室启动音乐 →</a>';
+  }
   function cardHtml(s) {
     const v = verdict(s), m = nowMin();
     const inWindow = m >= toMin(CFG.showFrom) && m < toMin(CFG.showTo);
-    const head = '<h2><span class="hico" data-icon="sunrise"></span>起床打卡 <small class="wk-sub">已确认不再入睡 → 15min 内下床</small></h2>';
 
     if (!s.t0) {
-      return head + '<div class="wk-body">' +
+      return '<div class="wk-hero">' + heroHead('idle', '待确认') + '<div class="wk-body">' +
         '<div class="wk-hint">按下的同时开始倒计时。第 ' + CFG.vibrateAtMin + ' 分钟短提醒，' + CFG.countdownMin + ' 分钟结束提醒（沿用现有提醒，不做新机制）。</div>' +
         '<button type="button" class="btn wk-btn wk-btn-confirm" data-wk="confirm">已确认起床</button>' +
-        '</div>' + backfillForm();
+        '</div></div>' + backfillForm();
     }
     if (!s.t1) {
       const elapsed = Math.max(0, Date.now() - s.t0);
       const left = Math.max(0, CFG.countdownMin * 60000 - elapsed);
       const pct = Math.min(100, Math.round(elapsed / (CFG.countdownMin * 60000) * 100));
-      return head + '<div class="wk-body">' +
+      return '<div class="wk-hero wk-hero-running">' + heroHead('running', '倒计时中') + '<div class="wk-body">' +
         '<div class="wk-running"><span class="wk-run-label">距倒计时结束</span><b id="wkLeft">' + fmtClock(left) + '</b>' +
         '<span class="wk-run-sub">已确认 ' + hm(s.t0) + '</span></div>' +
         '<div class="wk-prog"><i style="width:' + pct + '%"></i></div>' +
         '<div class="wk-hint">已过 ' + dur(Math.floor(elapsed / 1000)) + ' · ' +
           (elapsed >= CFG.countdownMin * 60000 ? '倒计时已结束，请尽快下床并打卡' : '目标 ' + CFG.countdownMin + ' 分钟内下床') + '</div>' +
+        musicEntry() +
         '<button type="button" class="btn wk-btn wk-btn-bed" data-wk="bed">已下床</button>' +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="undo">撤销今日打卡</button>' +
-        '</div>';
+        '</div></div>';
     }
     const nap = noNapActive();
     const violTip = v.normal
       ? '<div class="wk-ok">✅ 间隔 ' + dur(v.gap) + ' · 正常（≤ ' + CFG.normalMaxMin + ' 分钟）</div>'
       : '<div class="wk-warn">⚠️ 间隔 ' + dur(v.gap) + ' · 超过 ' + CFG.normalMaxMin + ' 分钟' +
         (v.needViol
-          ? ' · ' + (s.viol ? '<b>已登记 1 次违规</b>（仅展示，不进惩罚期）' : '<b>建议登记违规</b>（手动、仅提醒）')
+          ? ' · ' + (s.viol ? '<b>已手动登记违规</b>（仅展示，不进惩罚期）' : '<b>建议进行手动登记违规</b>（仅提醒）')
           : '') + '</div>';
     const napTip = nap
       ? '<div class="wk-nap-off">🚫 今日午睡已取消（' +
@@ -303,14 +320,14 @@
           (v.noNapByTime ? '下床超过 ' + CFG.offBedDeadline : '') + '）' +
           '<button type="button" class="wk-mini" data-wk="nap">恢复午睡</button></div>'
       : '<div class="wk-nap-on">🌤 今日午睡正常</div>';
-    return head + '<div class="wk-body">' +
+    return '<div class="wk-hero">' + heroHead('done', nap ? '午睡取消' : '已完成') + '<div class="wk-body">' +
       '<div class="wk-done"><span>已确认 ' + hm(s.t0) + '</span><span class="wk-arrow">→</span><span>已下床 ' + hm(s.t1) + '</span><b class="wk-gap">' + dur(v.gap) + '</b></div>' +
       violTip + napTip +
       '<div class="wk-btn-row">' +
-        (v.needViol ? '<button type="button" class="btn ghost wk-btn-undo" data-wk="viol">' + (s.viol ? '撤销违规登记' : '登记违规（1 次）') + '</button>' : '') +
+        (v.needViol ? '<button type="button" class="btn ghost wk-btn-undo" data-wk="viol">' + (s.viol ? '已手动登记违规 · 点此撤销' : '进行手动登记违规') + '</button>' : '') +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="bed">撤销下床</button>' +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="undo">撤销今日打卡</button>' +
-      '</div></div>';
+      '</div></div></div>';
   }
   function backfillForm() {
     return '<details class="wk-backfill"><summary>忘了及时打卡？点此补记</summary>' +
