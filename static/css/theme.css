@@ -3486,6 +3486,19 @@ body.drawer-open select {
   font-size: 10px; font-weight: 900; color: #fff; background: #dc2626;
   padding: 2px 7px; border-radius: 999px; flex: none; margin-left: auto;
 }
+/* ★ v1.148.0 午休 hero 主卡取消提示：红框 + 红标 + 警示条 + 停用一键睡觉入口。
+ *   列表行的红标只解决「底部看得见」，主卡才是用户第一眼看到的地方（截图反馈）。 */
+.sch-hero.wk-hero-nap-cancelled { border-color: #dc2626 !important; background: #fff7f7; }
+.sch-hero-name .wk-nap-badge { margin-left: 2px; }
+.wk-hero-nap-tip {
+  margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+  background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b;
+  font-size: 13.5px; font-weight: 800; line-height: 1.65;
+}
+.sch-btn.wk-nap-disabled {
+  background: #e5e7eb !important; color: #9ca3af !important;
+  pointer-events: none; opacity: .75;
+}
 
 /* 休息状态横幅（仅计时器页；绿调提示「休息中」与收心预警约定） */
 .break-hint {

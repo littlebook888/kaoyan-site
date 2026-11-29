@@ -346,13 +346,16 @@
     if (text) { bar.textContent = text; bar.style.display = "block"; }
     else bar.style.display = "none";
   }
-  /* 时间轴午休段红标：不改 schedule-data.js 的数据，只给对应 DOM 行加标记。
+  /* 时间轴午休段红标：不改 schedule-data.js 的数据，只给对应 DOM 加标记。
    * home-schedule.js 在 renderFull 末尾调用本函数；renderFull 只在时段切换时重渲，
-   * 所以红标不会每秒被冲掉（v1.145 的坑）。 */
+   * 所以红标不会每秒被冲掉（v1.145 的坑）。
+   * ★ v1.148.0：补 hero 主卡。只标列表行会漏掉顶部大卡——用户截图里
+   *   「底部行有今日已取消、主卡却还在引导一键睡觉」就是这个缺口。 */
   function decorateTimeline() {
     const box = document.getElementById("homeSchedule");
     if (!box) return;
     const off = noNapActive();
+    /* ① 列表行（v1.147.0 原有逻辑，不动） */
     box.querySelectorAll(".sch-row").forEach(function (row) {
       const t = row.querySelector(".sch-row-time");
       if (!t || !/13:00\s*~\s*14:30/.test(t.textContent || "")) return;
@@ -366,6 +369,52 @@
         name.appendChild(badge);
       } else if (!off && badge) badge.remove();
     });
+    /* ② hero 主卡（v1.148.0）：先幂等还原，再按 off + 午休段重打标。
+     *    只动 DOM；不改 SCHEDULE_DATA/SLOTS，不碰 home-schedule.js 的任何局部变量。 */
+    if (typeof box.querySelector !== "function") return;   // 兼容旧沙箱桩
+    const hero = box.querySelector(".sch-hero");
+    if (!hero) return;
+    hero.classList.remove("wk-hero-nap-cancelled");
+    const oldBadge = hero.querySelector(".wk-nap-badge");
+    if (oldBadge) oldBadge.remove();
+    const oldTip = hero.querySelector(".wk-hero-nap-tip");
+    if (oldTip) oldTip.remove();
+    const btn = hero.querySelector(".sch-actions .sch-btn");
+    if (btn && btn.dataset && btn.dataset.wkOrigHref != null) {
+      if (btn.dataset.wkOrigHref) btn.setAttribute("href", btn.dataset.wkOrigHref);
+      else btn.removeAttribute("href");
+      btn.textContent = btn.dataset.wkOrigText || "";
+      btn.classList.remove("wk-nap-disabled");
+      delete btn.dataset.wkOrigHref; delete btn.dataset.wkOrigText;
+    }
+    if (!off) return;
+    // 只在当前 hero 确为午休段时打标：其他时段的主卡不该出现午睡提示
+    const range = hero.querySelector(".sch-hero-range");
+    if (!range || !/13:00\s*~\s*14:30/.test(range.textContent || "")) return;
+    hero.classList.add("wk-hero-nap-cancelled");
+    const name = hero.querySelector(".sch-hero-name");
+    if (name && document.createElement) {
+      const badge = document.createElement("span");
+      badge.className = "wk-nap-badge";
+      badge.textContent = "今日已取消";
+      name.appendChild(badge);
+    }
+    if (document.createElement) {
+      const tip = document.createElement("div");
+      tip.className = "wk-hero-nap-tip";
+      tip.innerHTML = "🚫 今日午睡已取消（起床间隔超限 / 下床超时）——按规则部强制禁午睡，" +
+        "下方「一键睡觉」入口已停用；如需恢复请到「起床打卡」卡点恢复午睡。";
+      const status = hero.querySelector(".sch-status");
+      if (status && status.parentNode) status.parentNode.insertBefore(tip, status);
+      else hero.appendChild(tip);
+    }
+    if (btn && btn.dataset) {
+      btn.dataset.wkOrigHref = btn.getAttribute("href") || "";
+      btn.dataset.wkOrigText = btn.textContent || "";
+      btn.removeAttribute("href");
+      btn.classList.add("wk-nap-disabled");
+      btn.textContent = "🚫 午睡已取消 · 不可一键开始";
+    }
   }
 
   /* ---------- 事件委托（挂在 document 上一次，卡片重渲不失效） ---------- */
