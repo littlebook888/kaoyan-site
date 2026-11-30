@@ -293,8 +293,8 @@ window.CallVerdict = (function () {
     return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   }
   /* 周额度：统一走 window.CallWeek（与主站同一份口径）。
-   * ★ v1.143.0（用户 2026-11-19）：**取消上周超额抵扣**，各周独立结算 ——
-   *   这里拿到的就是 CALL_DATA.weeklyRule 的配置值，与上周超没超无关。
+   * ★ v1.150.0（用户 2026-12-01）：恢复**时长抵扣**（debtMin），次数不抵扣（不读 debtDays）：
+   *   capMin = 120 − 上周超时长，下限 0；capDays 恒为配置值。
    *   取不到 CallWeek 就退回配置里的原始上限（宁可放宽，也不静默把额度卡死；
    *   call.js 那份有 degraded 标记与可见提示，主站不会跟着哑）。 */
   function weekCapsSafe(recs, wr) {
@@ -305,11 +305,12 @@ window.CallVerdict = (function () {
         var c = window.CallWeek.caps(recs || []);
         return {
           min: (c.min == null ? baseMin : c.min),
-          days: (c.days == null ? baseDays : c.days)
+          days: (c.days == null ? baseDays : c.days),
+          debtMin: c.debtMin || 0
         };
       }
     } catch (e) { /* 退回原始上限 */ }
-    return { min: baseMin, days: baseDays };
+    return { min: baseMin, days: baseDays, debtMin: 0 };
   }
   /* 按学习日汇总通话秒→分（双闹钟 + 补记 + 主站计时都算，判据见 isCallRec） */
   function callMinByDay() {
@@ -363,9 +364,10 @@ window.CallVerdict = (function () {
       todayMin: todayMin, weekMin: weekMin,
       weekDays: weekDays, weekRecs: weekRecs,
       dayCap: dayCap,
-      /* ★ v1.143.0：本周上限 = 配置值（各周独立，不再随上周浮动） */
+      /* ★ v1.150.0：时长上限已被上周超额抵扣；次数上限仍为配置值 */
       weekCap: wkCaps.min,
       countCap: wkCaps.days,
+      weekDebtMin: wkCaps.debtMin,
       /* ★ v1.104.0：把「当天」「按日分钟表」一并带出去 —— judgeChain 要用它们算连续通话链，
        *   不必再遍历一次全表（本文件每次判定都重建 map 的话，1000+ 行会很疼）。 */
       today: today, byDay: map
@@ -1022,11 +1024,12 @@ window.CallVerdict = (function () {
      *   周天数用尽时这里仍会放行，而主判定卡已经明说「周额度已用尽」。
      *   判据与 call.js 完全一致：天数用 `>=`、时长用 `>`（「超过」才算超）、
      *   quota_extra 豁免可覆盖两者。 */
-    /* ★ v1.143.0（用户 2026-11-19）：取消上周超额抵扣 → 两个上限都是配置值，
-     *   不再有「抵扣到 0」这种形态。上限为 0 / 缺失一律视为**该闸未启用**，
-     *   与主站 weekMinOver（cap == null || cap === 0 → 不拦）同一口径。 */
+    /* ★ v1.150.0：上周超时长抵扣后 capMin 可能为 0（整周不安排）——0 必须是硬闸，
+     *   不能用 `cap > 0 &&` 短路掉（否则「扣到 0」变成「完全不限」）。
+     *   ★ 次数不抵扣：countCap 恒为配置值 4，不存在 countCap===0 的抵扣形态。 */
     var weekDaysOver = cs.countCap > 0 && cs.weekDays >= cs.countCap;
-    var weekMinOver = cs.weekCap > 0 && cs.weekMin > cs.weekCap;
+    var weekMinOver = cs.weekMin > cs.weekCap ||
+                      (cs.weekCap === 0 && (cs.weekDebtMin || 0) > 0);
     if ((weekDaysOver || weekMinOver) && !overrideOn("quota_extra")) {
       v.rules.push({ no: "规则部 · 周频率规则",
         title: "每周 " + (cs.countCap > 0 ? cs.countCap + " 个通话日 / " : "") + cs.weekCap + " 分钟",
@@ -1042,8 +1045,11 @@ window.CallVerdict = (function () {
       if (cs.weekMin > cs.weekCap) {
         v.facts.push("本周已通 " + Math.round(cs.weekMin) + " 分钟，已超过周上限 " + cs.weekCap + " 分钟。");
       }
-      /* ★ v1.143.0：抵扣话术整段删除 —— 上周的账上周结，本周额度恒为配置值。
-       *   判定里绝不能再出现「上周超了多少所以本周少了多少」这类说法（已不成立）。 */
+      /* ★ v1.150.0：只在时长抵扣确实发生时说明；次数不抵扣，绝不写「天数抵扣」话术。 */
+      if ((cs.weekDebtMin || 0) > 0) {
+        v.facts.push("★ 上周超时长已抵扣到本周：时长上限 " + cs.weekCap + " 分钟（抵扣 " +
+          cs.weekDebtMin + " 分钟）；通话日仍 " + cs.countCap + " 天，不抵扣。");
+      }
       v.notes.push("判定卡在「天数 ≥ 上限」或「时长 > 上限」时都会触发；两条任一成立即算额度用尽。");
       return deny("不予通过", "本周额度已用尽；确有需要只能走原有的「周额度豁免」流程。");
     }

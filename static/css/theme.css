@@ -3493,6 +3493,22 @@ body.drawer-open select {
 .wk-nap-off { margin-top: 8px; padding: 9px 12px; border-radius: 10px; background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; font-size: 13px; font-weight: 800; line-height: 1.6; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .wk-nap-on { margin-top: 8px; font-size: 12.5px; font-weight: 700; color: #166534; }
 .wk-mini { margin-left: auto; font-size: 11.5px; font-weight: 800; color: #991b1b; background: #fff; border: 1px solid #fca5a5; border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+/* ★ v1.150.0 起床卡窗口外折叠条：默认不显示，仅 .wk-collapsed 时出现 */
+.wk-fold-toggle {
+  display: none; width: 100%; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 12px;
+  background: #fff; cursor: pointer; font: inherit; text-align: left;
+  color: var(--ink-1);
+}
+.wk-fold-toggle:hover { background: #f8fcff; border-color: #66ccff; }
+.wk-fold-emoji { font-size: 18px; line-height: 1; }
+.wk-fold-name { font-size: 13.5px; font-weight: 900; }
+.wk-fold-badge { font-size: 11px; font-weight: 800; color: #0284c7; background: #e0f2fe; border-radius: 999px; padding: 2px 8px; }
+.wk-fold-meta { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ink-3); }
+.wk-fold-arrow { font-size: 12px; color: var(--ink-3); }
+.wake-card.wk-collapsed .wk-fold-toggle { display: flex; }
+.wake-card.wk-collapsed > .wk-hero,
+.wake-card.wk-collapsed > .wk-backfill { display: none; }
 .wk-backfill { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 10px; }
 .wk-backfill summary { cursor: pointer; font-size: 12.5px; font-weight: 800; color: var(--ink-3); list-style: none; user-select: none; }
 .wk-backfill summary::-webkit-details-marker { display: none; }
@@ -4569,12 +4585,7 @@ body.drawer-open select {
 .checkin-card .ck-item.ok { background: #f4f9f5; border-color: #dcebdf; }
 .checkin-card .ck-item.ok .ck-text { color: #4c7a5c; }
 .checkin-card .ck-item.ok .ck-check { background: #7aa889; border-color: #7aa889; color: #fff; }
-/* ★ v1.126.0 选做项（workbuddy 小号）：视觉弱化，与必做项一眼可分，但依旧可点签/撤。 */
-.checkin-card .ck-item.ck-optional { background: #fbfcfd; border-style: dashed; border-color: #e6ebf2; }
-.checkin-card .ck-item.ck-optional .ck-text { color: var(--ink-3); font-weight: 600; }
-.checkin-card .ck-item.ck-optional:hover { background: #f4f8fc; border-color: #dde7f0; }
-.checkin-card .ck-item.ck-optional.ok { background: #f7faf8; border-style: solid; border-color: #dcebdf; }
-.checkin-card .ck-item.ck-optional.ok .ck-text { color: #4c7a5c; font-weight: 700; }
+/* ★ v1.150.0：选做弱化样式整体删除，四项同权。 */
 .checkin-card .ck-group {
   font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .5px;
   margin: 10px 0 0; padding-left: 2px; text-align: left;
@@ -4593,19 +4604,7 @@ body.drawer-open select {
   font-size: 12.5px; font-weight: 700; color: var(--ink-2); text-align: left;
 }
 .checkin-card .ck-nudge-ico { font-size: 15px; flex-shrink: 0; }
-/* ★ v1.141.0 选做小号夜间提醒（仅 23:35–24:00 出现）。
- *   与 15 点预热行共用 .ck-nudge 骨架，靠这条覆盖成暖橙 —— 语义是"还剩 N 分钟"，
- *   不是"提醒你去做"；必做项那行永远是中性灰，两者一眼可分。
- *   ⚠️ 只用 transition，不加 keyframes（本项目对动画克制，避免与既有护栏冲突）。 */
-.checkin-card .ck-opt-nudge {
-  padding: 10px 13px;
-  background: #fff8ed; border: 1.5px solid #f3ddb4;
-  font-weight: 800; color: #a16207;
-  cursor: pointer;
-  transition: background .15s ease, border-color .15s ease;
-}
-.checkin-card .ck-opt-nudge:hover { background: #fff2dc; border-color: #ecc98d; }
-.checkin-card .ck-opt-nudge .ck-nudge-ico { font-size: 15px; flex-shrink: 0; }
+/* ★ v1.150.0：选做夜间提醒样式整体删除。 */
 .checkin-card .btn.block { margin-bottom: 10px; }
 /* 完成后：主按钮收起，只剩一行「已完成 + 很小的撤销」 */
 .checkin-card .ck-done-row {

@@ -21,13 +21,19 @@
  *       忘按下床不会挂着：页面隐藏不弹提醒，回前台只在合理窗口补判一次。
  *    3. 提醒沿用现有 UI.buzz()/UI.beep()（用户明确「暂不做更多提醒机制」）；
  *       10min / 结束各一次性守卫并持久化，多端不重复响。
+ *
+ * ★ v1.150.0（用户 2026-12-01）：「每日 6 点至 11 点以外折叠显示」。
+ *   展开窗口 = [showFrom, showTo) = [06:00, 11:00)，其余时段主卡收成一行
+ *   （保留状态徽标，点一下展开补记）。窗口外手动展开只记在本次会话内，
+ *   学习日翻篇自动复位；窗口内永远展开，不受手动折叠影响。
+ * ⚠️ 折叠只改展示，不改 CFG 阈值、打卡链路、违规口径与午睡联动。
  * ===================================================================== */
 (function () {
   "use strict";
   const C = window.APP_CONFIG || {};
   const CFG = Object.assign({
     enabled: true, countdownMin: 15, vibrateAtMin: 10, normalMaxMin: 15,
-    noNapOverMin: 25, offBedDeadline: "10:00", showFrom: "07:00", showTo: "11:00",
+    noNapOverMin: 25, offBedDeadline: "10:00", showFrom: "06:00", showTo: "11:00",
     autoViolation: false
   }, C.WAKE_CHECK || {});
 
@@ -38,9 +44,16 @@
   const GAP_SOURCE = "wake_check";
   let _writing = false;
   let _tick = null;
+  /* ★ v1.150.0：窗口外手动展开态（仅本次会话；学习日翻篇复位） */
+  let _foldManualOpen = false;
 
   /* ---------- 基础工具 ---------- */
   function cfgOn() { return CFG.enabled !== false; }
+  /* 展开窗口 [showFrom, showTo)：跨午夜也不该命中（起床卡只管早上），故直接数值比较 */
+  function inShowWindow() {
+    const m = nowMin();
+    return m >= toMin(CFG.showFrom) && m < toMin(CFG.showTo);
+  }
   function bizKey(d) {
     if (window.Blocks && typeof window.Blocks.bizDateStr === "function")
       return window.Blocks.bizDateStr(d || new Date());
@@ -281,9 +294,22 @@
     return '<a class="btn ghost wk-music-entry" href="' + MUSIC_URL + '">' +
       '<span class="hico" data-icon="music"></span>进入主计时器 · 播放自习室启动音乐 →</a>';
   }
-  function cardHtml(s) {
-    const v = verdict(s), m = nowMin();
-    const inWindow = m >= toMin(CFG.showFrom) && m < toMin(CFG.showTo);
+  /* ★ v1.150.0 折叠条：窗口外显示，窗口内由 CSS 隐藏；状态徽标不因折叠丢失。 */
+  function foldToggleHtml(s) {
+    const v = verdict(s);
+    const open = inShowWindow() || _foldManualOpen;
+    let badge = "待确认";
+    if (s.t0 && !s.t1) badge = "倒计时中";
+    else if (s.t1) badge = noNapActive() ? "午睡取消" : (v.normal ? "已完成" : "间隔超限");
+    return '<button type="button" class="wk-fold-toggle" data-wk="fold" aria-expanded="' + (open ? "true" : "false") + '">' +
+      '<span class="wk-fold-emoji">🌅</span><span class="wk-fold-name">起床打卡</span>' +
+      '<span class="wk-fold-badge">' + badge + '</span>' +
+      '<span class="wk-fold-meta">点此' + (open ? "收起" : "展开") + ' · ' + CFG.showFrom + '–' + CFG.showTo + ' 外默认折叠</span>' +
+      '<span class="wk-fold-arrow">' + (open ? "▴" : "▾") + '</span></button>';
+  }
+  function cardHtml(s) { return foldToggleHtml(s) + cardBody(s); }
+  function cardBody(s) {
+    const v = verdict(s);
 
     if (!s.t0) {
       return '<div class="wk-hero">' + heroHead('idle', '待确认') + '<div class="wk-body">' +
@@ -347,6 +373,8 @@
       const s = state();
       card.innerHTML = cardHtml(s);
       if (window.Icon) window.Icon.inject(card);
+      /* ★ v1.150.0：窗口外默认折叠；手动展开只在本学习日内有效 */
+      card.classList.toggle("wk-collapsed", !inShowWindow() && !_foldManualOpen);
     }
     renderBanner();
     decorateTimeline();
@@ -355,7 +383,7 @@
     const bar = document.getElementById("wakeBanner");
     if (!bar) return;
     if (!cfgOn()) { bar.style.display = "none"; return; }
-    const s = state(), m = nowMin(), inWindow = m >= toMin(CFG.showFrom) && m < toMin(CFG.showTo);
+    const s = state(), inWindow = inShowWindow();
     let text = "";
     if (s.t0 && !s.t1) text = "起床倒计时进行中 · 已确认 " + hm(s.t0) + " · 别忘了按「已下床」";
     else if (!s.t0 && !inWindow) text = "今日未打卡 · 点此补记起床";
@@ -436,10 +464,22 @@
 
   /* ---------- 事件委托（挂在 document 上一次，卡片重渲不失效） ---------- */
   function onClick(e) {
+    /* ★ v1.150.0 顶部提示条 = 一键展开折叠卡并直接打开补记区 */
+    if (e.target.closest && e.target.closest("#wakeBanner")) {
+      const c = document.getElementById("wakeCard");
+      if (c && c.classList.contains("wk-collapsed")) {
+        _foldManualOpen = true;
+        render();
+        const bf = c.querySelector(".wk-backfill");
+        if (bf) bf.open = true;
+      }
+      return;
+    }
     const b = e.target.closest && e.target.closest("[data-wk]");
     if (!b || !cfgOn()) return;
     const act = b.getAttribute("data-wk");
-    if (act === "confirm") confirmWake();
+    if (act === "fold") { _foldManualOpen = !_foldManualOpen; render(); }
+    else if (act === "confirm") confirmWake();
     else if (act === "bed") offBed();
     else if (act === "undo") confirmWake();
     else if (act === "viol") toggleViol();
@@ -479,7 +519,7 @@
         if (left) left.textContent = fmtClock(Math.max(0, CFG.countdownMin * 60000 - (Date.now() - s.t0)));
         checkReminders(false);
       }
-      if (bizKey() !== s.date) render();   // 学习日翻篇 → 清掉旧卡
+      if (bizKey() !== s.date) { _foldManualOpen = false; render(); }   // 学习日翻篇 → 折叠态复位 + 清掉旧卡
     }, 1000);
   }
 
@@ -487,6 +527,7 @@
     get: function () { return state(); },
     verdict: function () { return verdict(state()); },
     noNapActive: noNapActive,
+    inShowWindow: inShowWindow,          /* ★ v1.150.0 折叠窗口唯一出口（护栏用） */
     decorateTimeline: decorateTimeline,
     confirmWake: confirmWake,
     offBed: offBed,

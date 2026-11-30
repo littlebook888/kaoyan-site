@@ -112,9 +112,8 @@
    * ========================================================================== */
 
   /* ===== 本周额度（本周数据由 call-week.js 统一算） =====
-   * ★ v1.143.0（用户 2026-11-19）：**取消上周超额抵扣**，各周独立结算。
-   *   唯一事实源仍是 call-week.js（window.CallWeek），但 caps() 现在恒等于
-   *   CALL_DATA.weeklyRule 的配置值（120 分钟 / 4 个通话日），与上周无关。
+   * ★ v1.150.0（用户 2026-12-01）：恢复上周超额抵扣，**只抵扣时长、不抵扣次数**：
+   *   capMin = max(0, 120 − max(0, 上周分钟 − 120))；capDays 恒为配置值 4。
    *   · 一次渲染内只算一遍（time_records 可能上千行），刷新判定前显式失效；
    *   · CallWeek 缺失 / 抛错 → 退化为配置里的原始上限，UI 显示降级说明。
    *   ⚠️ 绝不静默：降级时 weekCaps().degraded = true，周复盘卡会写出来。 */
@@ -125,20 +124,21 @@
     const wr = D.weeklyRule || {};
     const baseMin = (typeof wr.maxMinPerWeek === "number" && wr.maxMinPerWeek > 0) ? wr.maxMinPerWeek : null;
     const baseDays = (typeof wr.maxPerWeek === "number" && wr.maxPerWeek > 0) ? wr.maxPerWeek : null;
-    let out = { min: baseMin, days: baseDays, baseMin: baseMin, baseDays: baseDays, degraded: false };
+    let out = { min: baseMin, days: baseDays, debtMin: 0, baseMin: baseMin, baseDays: baseDays, degraded: false };
     try {
       if (window.CallWeek && typeof window.CallWeek.caps === "function") {
         const c = window.CallWeek.caps(Store.getTimeRecords() || []);
-        out = { min: c.min, days: c.days, baseMin: c.baseMin, baseDays: c.baseDays, degraded: false };
+        out = { min: c.min, days: c.days, debtMin: c.debtMin || 0, baseMin: c.baseMin, baseDays: c.baseDays, degraded: false };
       } else { out.degraded = true; }
     } catch (e) { out.degraded = true; }
     _weekCaps = out;
     return out;
   }
-  /* 本周时长闸是否已超（上限 null/0 = 闸未启用，不拦） */
+  /* 本周时长闸是否已超（★ v1.150.0：cap===0 是抵扣后的硬闸，任何通话都算超） */
   function weekMinOver(usedSec) {
     const c = weekCaps();
-    if (c.min == null || c.min === 0) return false;
+    if (c.min == null) return false;      // 闸未启用
+    if (c.min === 0) return true;         // 扣到 0：整周不安排通话
     return usedSec > c.min * 60;          // ≤ 上限仍允许（沿用 lte 口径）
   }
   function weekMinText() {
@@ -151,7 +151,7 @@
   }
   /* 周次数闸哨兵：上限 null（未启用）→ 返回 Infinity，让所有既有比较自然跳过。
    * ⚠️ 不直接把 null 拿来比大小：0 >= null 在 JS 里为 true，会误判成"额度已用尽"。
-   * ★ v1.143.0：口径回到**配置值**（每周 4 个通话日），不再随上周浮动。 */
+   * ★ v1.150.0：次数**不抵扣**，恒为配置值（每周 4 个通话日），不读上周天数。 */
   function weeklyCountCap() {
     const q = weekCaps().days;
     return (q == null) ? Infinity : q;
@@ -3190,8 +3190,12 @@
       }
       return `<div class="wf-row"><span>今日属性</span><span style="color:#15803d">昨日未通话 · 连续链已断</span></div>`;
     })();
-    /* ★ v1.143.0（用户 2026-11-19）：**取消上周超额抵扣** —— 额度行下面不再挂
-     *   「上周超额抵扣」，各周独立结算。上周超了多少只在上方复盘卡里如实写出来。 */
+    /* ★ v1.150.0（用户 2026-12-01）：恢复「上周超额抵扣」行 —— 只写时长，
+     *   次数不抵扣。额度行下面明说扣了多少，否则用户会以为额度莫名变少。 */
+    const wcInfo = weekCaps();
+    const debtRow = wcInfo.debtMin > 0
+      ? `<div class="wf-row wf-debt"><span>上周超额抵扣</span><span class="wf-count over">时长 −${wcInfo.debtMin} 分钟 · 通话日不抵扣</span></div>`
+      : "";
     /* ★ v1.121.0（用户 2026-11-11）：「本周接通总时长 104 / 120 分钟」处直接标出剩余。
      *   超额不写负数，改说「已超 xx 分钟」；额度没配好（minCap<=0）时不显示，
      *   免得挂一句「剩余 0 分钟」把人误导成额度已满。 */
@@ -3203,6 +3207,7 @@
     el.innerHTML = `
       ${countRow}
       <div class="wf-row"><span>本周接通总时长</span><span class="wf-count ${minOver ? 'over' : ''}">${usedMin} / ${minCap} 分钟</span>${leftHtml}</div>
+      ${debtRow}
       ${dayRow}
       ${streakRow}
       <div class="wf-row"><span>时间前提</span><span>仅限垃圾时间 / 不影响正常进度</span></div>
@@ -3215,7 +3220,7 @@
   /* ---------- 上周通话数据 / 上周复盘（v1.130.0 起，用户 2026-11-16 指定） ----------
    * 数据源：call-week.js（自然周周一起算、学习日 04:00 换天）。
    * 只读，不写任何记录、不改额度。
-   * ★ v1.143.0：本卡**只做复盘**，不再影响本周额度（抵扣已取消，各周独立）。
+   * ★ v1.150.0：本卡既做复盘，也展示上周时长抵扣；天数超额只进复盘、不抵扣次数。
    * ⚠️ CallWeek 缺失时**隐藏卡片**并在控制台留痕，不让它显示一张空壳（本项目铁律：不静默）。 */
   function renderWeekReview() {
     const el = document.getElementById("weekReviewCard");
@@ -3238,18 +3243,20 @@
       `<div class="wr-chip ${tone || ""}"><b>${esc(value)}</b><span>${esc(label)}</span></div>`;
     const rows = r.lines.map(l =>
       `<li class="wr-line wr-${l.tone}"><span class="wr-k">${esc(l.label)}</span><span class="wr-v">${esc(l.value)}</span></li>`).join("");
-    /* ★ v1.143.0：取消抵扣 → 这里只交代「上周的账上周结」，不再算本周 = 120 − 超出。 */
-    const overTxt = (d.prevOverMin > 0 || d.prevOverDays > 0)
-      ? "上周超了 " + d.prevOverMin + " 分钟 / " + d.prevOverDays + " 个通话日 —— 已按周结算，<b>本周额度不受影响</b>。"
-      : "上周在额度内，本周照常。";
+    /* ★ v1.150.0：时长写明抵扣结果；天数超额只说明「不抵扣次数」。 */
+    const overTxt = d.debtMin > 0
+      ? "上周超时 " + d.debtMin + " 分钟 → <b>本周上限 " + d.baseMin + " − " + d.debtMin + " = " + d.capMin + " 分钟</b>（通话日仍 " + d.capDays + " 天，不抵扣）。"
+      : (d.prevOverDays > 0
+        ? "上周多 " + d.prevOverDays + " 个通话日 —— 只进复盘，<b>本周通话日仍是 " + d.capDays + " 天</b>；时长无抵扣。"
+        : "上周在额度内，本周照常。");
     el.style.display = "";
     el.innerHTML = `
-      <h2><span class="hico" data-icon="calendar-days"></span>上周通话 · 复盘</h2>
+      <h2><span class="hico" data-icon="calendar-days"></span>上周通话 · 复盘 / 时长抵扣</h2>
       <div class="wr-range">统计区间 ${esc(d.prevMon)} → ${esc(d.prev.sun)}（自然周 · 周一→周日 · 学习日 04:00 换天）</div>
       <div class="wr-chips">
         ${chip("上周通话日", d.prev.days + " / " + d.baseDays + " 天", (d.prevOverDays > 0 || d.prev.days > d.baseDays) ? "bad" : "")}
         ${chip("上周时长", d.prev.min + " / " + d.baseMin + " 分钟", (d.prevOverMin > 0 || d.prev.min > d.baseMin) ? "bad" : "")}
-        ${chip("本周上限", d.capMin + " 分钟 · " + d.capDays + " 天", "ok")}
+        ${chip("本周上限", d.capMin + " 分钟 · " + d.capDays + " 天", d.capMin === 0 ? "bad" : "ok")}
       </div>
       <div class="wr-debt ${(d.prevOverMin > 0 || d.prevOverDays > 0) ? "bad" : "ok"}">${overTxt}</div>
       <details class="wr-details" open>

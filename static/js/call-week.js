@@ -2,9 +2,11 @@
  * call-week.js —— 通话「上周数据 / 上周复盘 / 本周额度」（v1.130.0 起）
  *
  * 用户 2026-11-16 指定：新增「上周数据展示」与「上周复盘」。
- * ★ 2026-11-19 用户指定（v1.143.0）：**取消上周超额向本周抵扣**，
- *   还原各周独立计时 —— 上周超了多少只进复盘，本周上限恒为
- *   120 分钟 / 4 个通话日，不与上周挂钩、也不连环结转。
+ * ★ v1.150.0（用户 2026-12-01）：恢复上周超额向本周抵扣，但**只抵扣时长**：
+ *     debtMin = max(0, 上周分钟 − 120)；capMin = max(0, 120 − debtMin)；
+ *     通话日上限**恒为 4 天**（次数不抵扣，prevOverDays 只进复盘）。
+ *   参照 v1.130.0 旧口径：只回看紧邻上一自然周、不连环结转、下限 0（扣到 0 = 整周不接）。
+ *   v1.143.0（2026-11-19）曾整条取消，本版按「时长抵扣 / 次数不抵扣」重新启用。
  *
  * 口径（全部与 call.js / call-verdict.js 现有实现同源，不另造第二套）：
  *   · 周 = **自然周，周一起算**（weeklyRule.weekStart = "mon"）；
@@ -20,10 +22,9 @@
  *   这里只做**纯函数**：喂 time_records，返回周数据与本周上限，
  *   渲染留给 call.js，判定读同一份结果。
  *
- * 🚫 不要在这里重新引入「上周超额 → 本周抵扣」。用户 2026-11-19 明确取消：
- *   一周的账一周结，超了就只记在复盘里。判定层（call.js weekCaps /
- *   call-verdict.js weekCapsSafe）现在都直接读本模块的 caps()，
- *   想恢复抵扣必须三处一起改，且必须给它配上可见文案 —— 不许静默扣额度。
+ * ⚠️ v1.150.0 的「时长抵扣」必须三处同改：本模块 caps() + call.js weekCaps/wf-debt
+ *   + call-verdict.js weekCapsSafe/周闸文案。绝只改公式不给可见文案（静默扣额度）。
+ *   ⚠️ 次数闸 capDays 恒等于配置值 4，**任何分支都不许从 prev.days 推导**。
  * ===================================================================== */
 window.CallWeek = (function () {
   "use strict";
@@ -73,8 +74,8 @@ window.CallWeek = (function () {
     if (!r) return false;
     if (r.source === "call_boundary" || r.source === "call_manual") return true;
     /* ★ v1.136.1（用户 2026-11-17 拍板）：「违规接听」同样计入通话时长。
-     *   ★ v1.143.0：它现在**只影响复盘与「本周已用」，不再连带扣下周额度** ——
-     *   抵扣已取消，各周独立结算。
+   *   ★ v1.150.0：违规通话计入上周分钟 → 参与**时长抵扣**（用户 2026-11-15 已拍板「算」）；
+   *   通话日次数不抵扣，不因它少给本周天数。
      *   仍要求 category === "call"：其他分类下挂 rule_break 的记录不算通话。 */
     return r.category === "call";
   }
@@ -121,10 +122,10 @@ window.CallWeek = (function () {
     return mon ? addDays(mon, -7) : "";
   }
 
-  /* ---------- 本周上限：各周独立（v1.143.0 取消抵扣） ---------- */
-  /* 只回看上一自然周做**复盘**（超了多少写出来），但 cap* 与上周无关，
-   * 恒等于 CALL_DATA.weeklyRule 的配置值。
-   * prevOverMin / prevOverDays 仅供文案，**不参与任何判定**。 */
+  /* ---------- 本周上限（★ v1.150.0：只抵扣时长，次数不抵扣） ---------- */
+  /* 只回看紧邻上一自然周，不连环结转；debtMin = 上周超出 120 的部分；
+   * capMin = max(0, 120 − debtMin)，扣到 0 = 整周不安排通话（判定层必须判超）。
+   * capDays 恒等于配置值，prevOverDays 只进复盘文案，绝不参与次数闸。 */
   function compute(records) {
     const tKey = todayKey();
     const thisMon = mondayOf(tKey);
@@ -132,17 +133,19 @@ window.CallWeek = (function () {
     const prev = statsOf(prevMon, records);
     const cur = statsOf(thisMon, records);
 
-    const capMin = BASE_MIN > 0 ? BASE_MIN : null;
-    const capDays = BASE_DAYS > 0 ? BASE_DAYS : null;
+    const debtMin = BASE_MIN > 0 ? Math.max(0, prev.min - BASE_MIN) : 0;
+    const capMin = BASE_MIN > 0 ? Math.max(0, BASE_MIN - debtMin) : null;
+    const capDays = BASE_DAYS > 0 ? BASE_DAYS : null;   // ★ 次数不抵扣：恒为配置值
 
     return {
       todayKey: tKey,
       thisMon: thisMon, prevMon: prevMon,
       prev: prev, cur: cur,
       baseMin: BASE_MIN, baseDays: BASE_DAYS,
-      capMin: capMin, capDays: capDays,
-      /* 上周超了多少（只用于复盘文案，不影响本周） */
-      prevOverMin: BASE_MIN > 0 ? Math.max(0, prev.min - BASE_MIN) : 0,
+      debtMin: debtMin, capMin: capMin, capDays: capDays,
+      hasDebt: debtMin > 0,
+      /* 上周超了多少（prevOverDays 只用于复盘，不进任何判定） */
+      prevOverMin: debtMin,
       prevOverDays: BASE_DAYS > 0 ? Math.max(0, prev.days - BASE_DAYS) : 0,
       usedMin: cur.min, usedDays: cur.days,
       leftMin: capMin == null ? null : Math.max(0, capMin - cur.min),
@@ -153,7 +156,7 @@ window.CallWeek = (function () {
   /* 供判定层调用：只要上限（null = 该闸未启用） */
   function caps(records) {
     const d = compute(records);
-    return { min: d.capMin, days: d.capDays, baseMin: d.baseMin, baseDays: d.baseDays };
+    return { min: d.capMin, days: d.capDays, debtMin: d.debtMin, baseMin: d.baseMin, baseDays: d.baseDays };
   }
 
   /* ---------- 上周复盘条目（纯文案数据，渲染在 call.js） ---------- */
@@ -177,19 +180,24 @@ window.CallWeek = (function () {
       p.overDayList.forEach(function (x) {
         lines.push({ label: "单日超限", value: x.key.slice(5) + " 用了 " + x.min + " 分钟（单日上限 " + WR.maxMinPerDay + "）", tone: "bad" });
       });
-      /* ★ v1.143.0：上周超了要写清楚「但本周不受影响」，否则用户会以为额度又被扣了。 */
-      if (d.prevOverMin > 0 || d.prevOverDays > 0) {
+      /* ★ v1.150.0：时长超额写明抵扣公式；天数超额只进复盘（不抵扣次数）。 */
+      if (d.debtMin > 0) {
         lines.push({
-          label: "上周超额",
-          value: "超 " + d.prevOverMin + " 分钟 / " + d.prevOverDays + " 个通话日 —— 已按周结算，本周额度不受影响",
+          label: "时长抵扣",
+          value: "超 " + d.debtMin + " 分钟 → 本周上限 " + d.baseMin + " − " + d.debtMin + " = " + d.capMin + " 分钟",
           tone: "bad"
         });
       }
-      lines.push({
-        label: "本周额度",
-        value: "各周独立：仍是 " + d.baseMin + " 分钟 / " + d.baseDays + " 天",
-        tone: "ok"
-      });
+      if (d.prevOverDays > 0) {
+        lines.push({
+          label: "通话日超额",
+          value: "多 " + d.prevOverDays + " 个通话日 —— 只进复盘，本周仍是 " + d.baseDays + " 天（次数不抵扣）",
+          tone: "bad"
+        });
+      }
+      if (!d.hasDebt) {
+        lines.push({ label: "本周额度", value: "无抵扣，仍为 " + d.baseMin + " 分钟 / " + d.baseDays + " 天", tone: "ok" });
+      }
     }
 
     lines.push({
@@ -199,6 +207,10 @@ window.CallWeek = (function () {
         (d.leftDays == null ? "—" : d.leftDays + " 天"),
       tone: (d.leftMin != null && d.leftMin <= 10) ? "warn" : "ok"
     });
+    /* ★ v1.150.0：扣到 0 必须显式写出来，不能让用户以为额度凭空消失。 */
+    if (d.capMin === 0) {
+      lines.push({ label: "本周封顶", value: "抵扣后上限为 0 分钟 —— 本周不安排通话（通话日仍 " + d.baseDays + " 天，不抵扣）", tone: "bad" });
+    }
     return { data: d, lines: lines };
   }
 

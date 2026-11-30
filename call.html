@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#66ccff" />
-  <meta name="app-version" content="v1.149.0" />
+  <meta name="app-version" content="v1.150.0" />
   <!-- ★ v1.111.0 口令门 + 禁止收录：置于所有资源之前，未通过时正文不渲染（避免闪现） -->
   <meta name="robots" content="noindex,nofollow,noarchive" />
   <script src="static/js/gate.js"></script>
@@ -363,8 +363,8 @@
          补记那类仍被 today-records.js 排除在主站视图外（用户 2026-09 指示未变）。
          本板块只是把它们翻出来给人看，不改任何统计口径。 -->
     <!-- ★ v1.130.0（用户 2026-11-16 指定）：上周通话数据 + 上周复盘。
-         ★ v1.143.0（用户 2026-11-19 指定）：**取消上周超额向本周抵扣**，各周独立结算 ——
-         这块从此只做复盘（上周超了多少照实写），本周额度恒为 120 分钟 / 4 个通话日。
+         ★ v1.150.0（用户 2026-12-01 指定）：恢复时长抵扣（上周超时长 → 本周上限 120 − 超出，最低 0），
+         通话日次数不抵扣、恒为 4 天；这块同时展示复盘与抵扣结果。
          口径见 static/js/call-week.js 文件头：自然周（周一起算）、学习日 04:00 换天。
          边界：只读 time_records，不写记录、不改额度。 -->
     <div class="card week-review-card" data-reveal id="weekReviewCard" style="display:none"></div>
@@ -1010,7 +1010,7 @@
        它只是纯数据 IIFE，没有 DOM 依赖，放哪都不影响渲染。 -->
   <script src="static/js/word-plan.js"></script>
   <script src="static/js/call-data.js"></script>
-  <!-- ★ v1.130.0：周统计 / 上周复盘（call.js 与 call-verdict.js 都读它；v1.143.0 起不再抵扣） -->
+  <!-- ★ v1.130.0：周统计 / 上周复盘（call.js 与 call-verdict.js 都读它；v1.150.0 起恢复时长抵扣） -->
   <script src="static/js/call-week.js"></script>
   <script src="static/js/call.js"></script>
   <script src="static/js/call-rulebase.js"></script>
