@@ -33,6 +33,9 @@
  *   走 upsertGapRecord 更新同一条 wakegap-<学习日> 记录（id 不变），清手动违规与
  *   提醒守卫，午睡/违规提示按新时刻实时重判；禁未来时刻、禁倒挂。
  *   ⚠️ 本版只解决「在起床卡内改」；计时器编辑抽屉改 wakegap 行仍不反向回写（仅出建议）。
+ *
+ * ★ v1.152.0（用户 2026-12-01 截图反馈）：编辑表单原先渲染在紫色主卡外，视觉割裂。
+ *   现移入 .wk-hero 内（wk-body 末尾），CSS 折叠规则改后代匹配；说明文案收紧、按钮居中。
  * ===================================================================== */
 (function () {
   "use strict";
@@ -335,7 +338,7 @@
       return '<div class="wk-hero">' + heroHead('idle', '待确认') + '<div class="wk-body">' +
         '<div class="wk-hint">按下的同时开始倒计时。第 ' + CFG.vibrateAtMin + ' 分钟短提醒，' + CFG.countdownMin + ' 分钟结束提醒（沿用现有提醒，不做新机制）。</div>' +
         '<button type="button" class="btn wk-btn wk-btn-confirm" data-wk="confirm">已确认起床</button>' +
-        '</div></div>' + backfillForm(s);
+        backfillForm(s) + '</div></div>';
     }
     if (!s.t1) {
       const elapsed = Math.max(0, Date.now() - s.t0);
@@ -375,7 +378,7 @@
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="edit">修改时间</button>' +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="bed">撤销下床</button>' +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="undo">撤销今日打卡</button>' +
-      '</div></div></div>' + backfillForm(s);
+      '</div>' + backfillForm(s) + '</div></div>';
   }
   /* ★ v1.151.0：同一份表单双用——未打卡=补记；已完成=改时间（预填现有时刻）。 */
   function backfillForm(s) {
@@ -383,7 +386,7 @@
     const v0 = editing ? hm(s.t0) : CFG.showFrom;
     const v1 = editing ? hm(s.t1) : CFG.showFrom;
     const hint = editing
-      ? "修改后同步更新「起床间隔」时间记录，并按新时刻重判午睡；原先手动登记的违规会清零。"
+      ? "同步更新「起床间隔」记录并按新时刻重判午睡；原手动违规标记清零。"
       : "补记按所填时刻落间隔记录；不自动记违规。也可只补「确认起床」再按「已下床」。";
     return '<details class="wk-backfill" id="wkEditBox"><summary>' + (editing ? "修改已打卡的起止时间" : "忘了及时打卡？点此补记") + '</summary>' +
       '<div class="wk-bf-row"><label>确认起床 <input type="time" id="wkBfT0" value="' + v0 + '" /></label>' +

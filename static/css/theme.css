@@ -3508,16 +3508,17 @@ body.drawer-open select {
 .wk-fold-arrow { font-size: 12px; color: var(--ink-3); }
 .wake-card.wk-collapsed .wk-fold-toggle { display: flex; }
 .wake-card.wk-collapsed > .wk-hero,
-.wake-card.wk-collapsed > .wk-backfill { display: none; }
-.wk-backfill { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 10px; }
-.wk-backfill summary { cursor: pointer; font-size: 12.5px; font-weight: 800; color: var(--ink-3); list-style: none; user-select: none; }
+.wake-card.wk-collapsed .wk-backfill { display: none; }
+/* ★ v1.152.0：表单移入紫色主卡内，视觉与卡片一体；折叠规则改后代匹配 */
+.wk-backfill { margin-top: 12px; border-top: 1px dashed var(--hairline); padding-top: 10px; }
+.wk-backfill summary { cursor: pointer; font-size: 12.5px; font-weight: 800; color: var(--ink-2); list-style: none; user-select: none; }
 .wk-backfill summary::-webkit-details-marker { display: none; }
 .wk-backfill summary::before { content: "▸"; margin-right: 6px; }
 .wk-backfill[open] summary::before { content: "▾"; }
 .wk-bf-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
 .wk-bf-row label { font-size: 12px; font-weight: 700; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
 .wk-bf-row input { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 8px; background: #fff; color: var(--ink-1); }
-.wk-bf-save { width: auto; max-width: none; padding: 8px 16px; font-size: 13px; }
+.wk-bf-save { display: block; width: auto; max-width: none; margin: 10px auto 0; padding: 9px 20px; font-size: 13px; }
 /* 时间轴午休段「今日已取消」红标：只加标记，不改时间表数据 */
 .sch-row.wk-nap-cancelled { background: #fef2f2; box-shadow: inset 0 0 0 1.5px #fca5a5; opacity: 1; filter: none; }
 .wk-nap-badge {

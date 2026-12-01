@@ -19,6 +19,8 @@
  *       Supabase 已有历史签到行，改键会让历史数据断档；历史护栏也钉死 key 序列。
  *       key 只是内部标识与 events 行前缀，不外露；对外显示一律以 ITEMS.label 为准。
  *    ⚠️ 撤销今日仍走全 ITEMS（四项，含小号）+ 今日旧合并行（误触兜底）。
+ *  · ★ v1.152.0：跨页顶条 renderTopBar() 补上被遗漏的 need 守卫——
+ *    18 点前 / 稍后静默中不再出现「每日签到还有 N 项」强提醒（此前 need 算了不用）。
  *  · 18 点后存在未完成项 → 气泡列出未完成项；无系统通知。
  *  · v1.34.0：点条目本身可单独签到 / 再点取消该项（事件委托）；组按钮仍为「一键整组」。
  *  · v1.34.1：提醒下沉——15 点自动展开卡片 + 预热行；18 点气泡加「稍后提醒」；
@@ -277,6 +279,12 @@
   function renderTopBar() {
     let bar = document.getElementById("ckTopBar");
     const need = bubbleVisible() && !snoozed();
+    /* ★ v1.152.0：need 原先算了却从未使用 → 11 点也弹「每日签到还有 N 项」强提醒。
+     * 18 点前 / 「稍后提醒」静默中：直接隐藏并退出（不创建 DOM，省一次布局）。 */
+    if (!need) {
+      if (bar) bar.style.display = "none";
+      return;
+    }
     if (!bar) {
       bar = document.createElement("div");
       bar.id = "ckTopBar";
