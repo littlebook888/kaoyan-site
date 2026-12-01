@@ -27,6 +27,12 @@
  *   （保留状态徽标，点一下展开补记）。窗口外手动展开只记在本次会话内，
  *   学习日翻篇自动复位；窗口内永远展开，不受手动折叠影响。
  * ⚠️ 折叠只改展示，不改 CFG 阈值、打卡链路、违规口径与午睡联动。
+ *
+ * ★ v1.151.0（用户 2026-12-01）：已完成打卡可直接改确认起床 / 下床时刻。
+ *   done 态新增「修改时间」按钮 → 打开同一份补记表单（预填现有时刻）→ editTimes()
+ *   走 upsertGapRecord 更新同一条 wakegap-<学习日> 记录（id 不变），清手动违规与
+ *   提醒守卫，午睡/违规提示按新时刻实时重判；禁未来时刻、禁倒挂。
+ *   ⚠️ 本版只解决「在起床卡内改」；计时器编辑抽屉改 wakegap 行仍不反向回写（仅出建议）。
  * ===================================================================== */
 (function () {
   "use strict";
@@ -263,6 +269,20 @@
     alert(msg, 4600);
     return commit(next);
   }
+  /* ★ v1.151.0：直接改已打卡的起止时刻。
+   *   走 upsertGapRecord（同一 id → Store.updateTimeRecord 更新起止/时长），不新建不删行；
+   *   旧时刻产生的手动违规与提醒守卫一并清零，午睡由 verdict() 按新时刻实时重判。 */
+  function editTimes(t0, t1) {
+    const s = state();
+    if (!s.t0 || !s.t1) { alert("今日尚未完成打卡，请使用「补记」"); return s; }
+    const a = Number(t0), b = Number(t1);
+    if (!a || !b || b <= a) { alert("修改失败：「已下床」须晚于「确认起床」"); return s; }
+    if (a > Date.now() + 60000 || b > Date.now() + 60000) { alert("修改失败：不能填未来时刻"); return s; }
+    const next = Object.assign({}, s, { t0: a, t1: b, viol: 0, buzz: 0, rang: 0, backfill: 1 });
+    upsertGapRecord(next);
+    commit(next, "已修改打卡时间 " + hm(a) + " → " + hm(b) + " · 起床间隔记录同步更新");
+    return next;
+  }
   function toggleViol() {
     const s = state(); if (!s.t1) return s;
     const next = Object.assign({}, s, { viol: s.viol ? 0 : 1 });
@@ -315,7 +335,7 @@
       return '<div class="wk-hero">' + heroHead('idle', '待确认') + '<div class="wk-body">' +
         '<div class="wk-hint">按下的同时开始倒计时。第 ' + CFG.vibrateAtMin + ' 分钟短提醒，' + CFG.countdownMin + ' 分钟结束提醒（沿用现有提醒，不做新机制）。</div>' +
         '<button type="button" class="btn wk-btn wk-btn-confirm" data-wk="confirm">已确认起床</button>' +
-        '</div></div>' + backfillForm();
+        '</div></div>' + backfillForm(s);
     }
     if (!s.t1) {
       const elapsed = Math.max(0, Date.now() - s.t0);
@@ -351,16 +371,25 @@
       violTip + napTip +
       '<div class="wk-btn-row">' +
         (v.needViol ? '<button type="button" class="btn ghost wk-btn-undo" data-wk="viol">' + (s.viol ? '已手动登记违规 · 点此撤销' : '进行手动登记违规') + '</button>' : '') +
+        /* ★ v1.151.0：直接改时刻，不必撤销重记 */
+        '<button type="button" class="btn ghost wk-btn-undo" data-wk="edit">修改时间</button>' +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="bed">撤销下床</button>' +
         '<button type="button" class="btn ghost wk-btn-undo" data-wk="undo">撤销今日打卡</button>' +
-      '</div></div></div>';
+      '</div></div></div>' + backfillForm(s);
   }
-  function backfillForm() {
-    return '<details class="wk-backfill"><summary>忘了及时打卡？点此补记</summary>' +
-      '<div class="wk-bf-row"><label>确认起床 <input type="time" id="wkBfT0" value="' + CFG.showFrom + '" /></label>' +
-      '<label>已下床 <input type="time" id="wkBfT1" value="' + CFG.showFrom + '" /></label></div>' +
-      '<div class="wk-hint">补记按所填时刻落间隔记录；不自动记违规。也可只补「确认起床」再按「已下床」。</div>' +
-      '<button type="button" class="btn ghost wk-bf-save" data-wk="backfill">保存补记</button></details>';
+  /* ★ v1.151.0：同一份表单双用——未打卡=补记；已完成=改时间（预填现有时刻）。 */
+  function backfillForm(s) {
+    const editing = !!(s && s.t0 && s.t1);
+    const v0 = editing ? hm(s.t0) : CFG.showFrom;
+    const v1 = editing ? hm(s.t1) : CFG.showFrom;
+    const hint = editing
+      ? "修改后同步更新「起床间隔」时间记录，并按新时刻重判午睡；原先手动登记的违规会清零。"
+      : "补记按所填时刻落间隔记录；不自动记违规。也可只补「确认起床」再按「已下床」。";
+    return '<details class="wk-backfill" id="wkEditBox"><summary>' + (editing ? "修改已打卡的起止时间" : "忘了及时打卡？点此补记") + '</summary>' +
+      '<div class="wk-bf-row"><label>确认起床 <input type="time" id="wkBfT0" value="' + v0 + '" /></label>' +
+      '<label>已下床 <input type="time" id="wkBfT1" value="' + v1 + '" /></label></div>' +
+      '<div class="wk-hint">' + hint + '</div>' +
+      '<button type="button" class="btn ghost wk-bf-save" data-wk="backfill">' + (editing ? "保存修改" : "保存补记") + '</button></details>';
   }
   function fmtClock(ms) {
     const total = Math.ceil(ms / 1000), m = Math.floor(total / 60), s = total % 60;
@@ -484,15 +513,24 @@
     else if (act === "undo") confirmWake();
     else if (act === "viol") toggleViol();
     else if (act === "nap") toggleNap();
+    /* ★ v1.151.0：按钮直接展开编辑表单（done 态才有） */
+    else if (act === "edit") {
+      const box = document.getElementById("wkEditBox");
+      if (box) {
+        box.open = true;
+        if (box.scrollIntoView) box.scrollIntoView({ block: "nearest" });
+      }
+    }
     else if (act === "backfill") {
       const t0 = document.getElementById("wkBfT0"), t1 = document.getElementById("wkBfT1");
       if (!t0 || !t1) return;
       const s = state();
-      if (s.t0 && s.t1) { alert("今日已打卡，如需修改请先「撤销今日打卡」"); return; }
-      const today = bizKey();
+      const today = s.date || bizKey();
       const ms0 = new Date(today + "T" + t0.value + ":00+08:00").getTime();
       const ms1 = new Date(today + "T" + t1.value + ":00+08:00").getTime();
-      if (!ms0 || !ms1 || ms1 < ms0) { alert("补记时刻无效，请确认「已下床」不早于「确认起床」"); return; }
+      if (!ms0 || !ms1 || ms1 <= ms0) { alert("时刻无效，请确认「已下床」晚于「确认起床」"); return; }
+      /* ★ v1.151.0：已完成态 = 改时间；未打卡/等待态 = 原补记链路 */
+      if (s.t0 && s.t1) { editTimes(ms0, ms1); return; }
       if (s.t0) offBed(ms1, true);
       else { confirmWake(ms0, true); offBed(ms1, true); }
     }
@@ -531,6 +569,7 @@
     decorateTimeline: decorateTimeline,
     confirmWake: confirmWake,
     offBed: offBed,
+    editTimes: editTimes,                  /* ★ v1.151.0 直接改已打卡时刻（护栏用） */
     toggleViol: toggleViol,
     toggleNap: toggleNap,
     rowId: function () { return rowId(bizKey()); },
