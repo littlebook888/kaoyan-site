@@ -141,6 +141,13 @@
   let focusMusicAudio = null;  // 音乐 Audio 对象
   let musicWanted = false;     // 是否期望音乐在放（进入状态 / 计时页手动“放音乐”都置位）
                                // 用于手机自动播放被拦截后"轻触解锁"时判断要不要补播
+  /* ★ v1.153.0：手机息屏/切后台会把音频流挂起，此时 paused 可能仍是 false
+   *   （"假播放"：按钮显示暂停音乐、进度条卡住、却没声音）。原来的每秒自检只看
+   *   audio.paused，假播放时不会补播；用户看到的就是"点了播放却一直没声"。
+   *   这里用「进度是否推进」判定真活跃，卡住 N 秒即视为挂起并主动重播。 */
+  const MUSIC_STALL_SEC = 4;   // 连续 4 秒进度不动 → 判挂起
+  let musicLastTick = 0;       // 上次自检观测到的 currentTime
+  let musicStallTicks = 0;     // 连续停滞秒数
 
   let displayEl, tagEl, startBtn, pauseBtn, stopBtn;
   let setupPanel, runPanel, countdownSetup, countupNote, timeInputEl, numpadEl, modeToggleEl;
@@ -552,6 +559,8 @@
    *   用户点了、音乐其实响了，却看到提示没变，以为没成功（多端反馈"音乐放不出来"）。 */
   function markMusicPlaying() {
     musicNeedsTouch = false;
+    musicStallTicks = 0;
+    musicLastTick = focusMusicAudio ? focusMusicAudio.currentTime : 0;
     const hint = document.getElementById("focusModeHint");
     if (hint) {
       const fhText = hint.querySelector(".fh-text");
@@ -571,9 +580,23 @@
         focusMusicAudio.loop = false;
         /* 解锁成功后校正提示（真开始播放才改文字，避免仍被拦截时误报"播放中"）。 */
         focusMusicAudio.addEventListener("playing", markMusicPlaying);
+        /* ★ v1.153.0：手机息屏/切后台/来电会打断音频流，浏览器各异：
+         *   有的触发 pause，有的只发 waiting/stalled 而 paused 仍 false（假播放）。
+         *   统一在这里复位停滞计数，让每秒自检能重新观测进度（自愈补播）。
+         *   ended 是音乐自然放完（loop=false），不补播，只校正按钮文案。 */
+        focusMusicAudio.addEventListener("pause", () => { syncMusicBtnLabel(); });
+        focusMusicAudio.addEventListener("waiting", () => { /* 交给停滞自检判定 */ });
+        focusMusicAudio.addEventListener("stalled", () => { /* 交给停滞自检判定 */ });
+        focusMusicAudio.addEventListener("ended", () => {
+          musicWanted = false;
+          musicStallTicks = 0;
+          syncMusicBtnLabel();
+        });
       }
       focusMusicAudio.volume = musicVolume;
       focusMusicAudio.currentTime = 0;
+      musicStallTicks = 0;
+      musicLastTick = 0;
       musicWanted = true;   // 期望播放（手动放音乐也置位，解锁逻辑据此补播）
       try { focusMusicAudio.load(); } catch (e) {} // 部分手机需要显式 load
       const p = focusMusicAudio.play();
@@ -2343,6 +2366,34 @@
        *   结果一台设备解除静音或开始计时，其他端若恰好 musicWanted=true 就跟着响。
        *   现在只认本机意图 musicWanted（本页显式放过音乐）且本机音频 paused，
        *   不再读任何跨端会话字段：一处播放不会带动别端。 */
+      /* ★ v1.153.0：假播放自愈——进度连续 MUSIC_STALL_SEC 秒不推进即视为被系统挂起。
+       *   只在"期望播放 + 未手动暂停 + 非拦截待解锁 + 当前 paused=false"时判定：
+       *   paused=true 走下面的常规补播，paused=false 但卡住才是这次要治的病。 */
+      if (musicWanted && !musicManualPause && !musicNeedsTouch &&
+          !focusMusicAudio.paused && focusMusicAudio.currentTime > 0 &&
+          isFinite(focusMusicAudio.duration)) {
+        const t = focusMusicAudio.currentTime;
+        if (Math.abs(t - musicLastTick) < 0.2) {
+          musicStallTicks += 1;
+        } else {
+          musicStallTicks = 0;
+        }
+        musicLastTick = t;
+        if (musicStallTicks >= MUSIC_STALL_SEC) {
+          musicStallTicks = 0;
+          musicLastTick = 0;
+          /* 用 pause+play 重新激活音频流（比只调 play() 更能唤醒被挂起的元素）。 */
+          try {
+            focusMusicAudio.pause();
+            const p = focusMusicAudio.play();
+            if (p && p.catch) p.catch(() => { musicNeedsTouch = true; });
+          } catch (e) { musicNeedsTouch = true; }
+        }
+      } else {
+        musicStallTicks = 0;
+        musicLastTick = focusMusicAudio ? focusMusicAudio.currentTime : 0;
+      }
+      /* paused=true 的常规补播（原有逻辑，v1.149 单机意图口径不变） */
       if (musicWanted && !musicManualPause && focusMusicAudio.paused && !musicNeedsTouch) {
         resumeFocusMusic();
       }
@@ -2495,6 +2546,13 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         try { refreshCallCatGuide(); } catch (e) {}
+        /* ★ v1.153.0：手机切回前台立刻自检音乐——后台挂起期间进度停滞，
+         *   靠每秒循环也能补，但这里主动跑一次，避免用户盯着卡住的进度条等。 */
+        try {
+          musicStallTicks = 0;
+          musicLastTick = focusMusicAudio ? focusMusicAudio.currentTime : 0;
+          syncMusicWithMute();
+        } catch (e) {}
       }
     });
 
