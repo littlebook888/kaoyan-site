@@ -865,7 +865,7 @@ window.CallVerdict = (function () {
       v.facts.push("当前处于" + ph.label + "，按 ⑦ / ⑫ 不得通话。");
       v.facts.push("已在通话中的须在 " + (nsS.sleepEndBy || "00:35") + " 前结束；未安排睡觉的同样适用。");
       v.notes.push("此时的「置后」不等于「稍后再接」——只能改约当天 " +
-        ((D && D.morningNoChat && D.morningNoChat.to) || "09:30") + " 之后，或改用文字解决。");
+        ((D && D.morningNoChat && D.morningNoChat.to) || "11:30") + " 之后，或改用文字解决。");
       var ex = examDays();
       v.costs.push({ label: "现在该做的", value: "休息", note: ex != null ? "距考研还有 " + ex + " 天" : "" });
       return deny("不予通过", "休息，必要事项改到明天处理；回复建议文字解释，或不解释。");
